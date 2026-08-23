@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { DemoLink as Link } from "@/components/demo/demo-link";
 import { ArrowUpRight } from "lucide-react";
 import { WooBrand } from "@/types/woocommerce";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 const BRAND_LOCAL_LOGOS: Record<string, string> = {
   apple: "https://cdn.simpleicons.org/apple/000000",
@@ -119,7 +120,7 @@ export function BrandsShowcase() {
                   name: displayName,
                   tagline: "Official Manufacturer Hardware",
                   href: `/shop?brand=${encodeURIComponent(b.slug)}`,
-                  logo: localLogo || b.image?.src || `https://cdn.simpleicons.org/${b.slug}/000000`,
+                  logo: localLogo || (b.image?.src ? normalizeWordPressImageUrl(b.image.src) : "") || `https://cdn.simpleicons.org/${b.slug}/000000`,
                 };
               }
             );

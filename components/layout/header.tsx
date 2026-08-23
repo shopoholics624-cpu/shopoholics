@@ -34,7 +34,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { SearchModal } from "@/components/common/search-modal";
 import { Product } from "@/types/product";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, normalizeWordPressImageUrl } from "@/lib/utils";
 import { AnnouncementItem } from "@/types/homepage";
 import { DEFAULT_ANNOUNCEMENTS } from "@/constants/homepage";
 
@@ -462,7 +462,7 @@ export function Header() {
                                   </div>
                                 ) : activePreviewProducts.length > 0 ? (
                                   activePreviewProducts.slice(0, 3).map((product) => {
-                                    const imageSrc =
+                                    const rawImage =
                                       product.featuredImage ||
                                       (Array.isArray(product.images) && product.images.length > 0
                                         ? typeof product.images[0] === "string"
@@ -470,6 +470,7 @@ export function Header() {
                                           : (product.images[0] as any)?.src
                                         : "") ||
                                       "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?q=80&w=300&auto=format&fit=crop";
+                                    const imageSrc = normalizeWordPressImageUrl(rawImage);
 
                                     const productName = (product as any).name || product.title || "";
                                     const regularPrice = product.originalPrice || (product as any).regular_price;

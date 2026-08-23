@@ -644,7 +644,13 @@ export async function getWooProductVariations(productId: string | number): Promi
     });
 
     if (!res.ok) return [];
-    return await res.json();
+    const rawVariations: WooProductVariation[] = await res.json();
+    return (rawVariations || []).map((v) => ({
+      ...v,
+      image: v.image
+        ? { ...v.image, src: normalizeWordPressImageUrl(v.image.src) }
+        : v.image,
+    }));
   } catch (error) {
     console.error("[WooCommerce Service] Failed to fetch product variations:", error instanceof Error ? error.message : error);
     return [];
@@ -675,7 +681,15 @@ export async function getWooVariationById(
     );
 
     if (!res.ok) return null;
-    return await res.json();
+    const rawVariation: WooProductVariation = await res.json();
+    if (!rawVariation) return null;
+
+    return {
+      ...rawVariation,
+      image: rawVariation.image
+        ? { ...rawVariation.image, src: normalizeWordPressImageUrl(rawVariation.image.src) }
+        : rawVariation.image,
+    };
   } catch (error) {
     console.error(
       `[WooCommerce Service] Failed to fetch variation ${variationId} for product ${productId}:`,

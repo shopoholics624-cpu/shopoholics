@@ -9,6 +9,7 @@ import { getFreeGiftBundle, createFreeGiftCartItem } from "@/lib/bundle-utils";
 import { getHomepageConfig } from "@/lib/homepage-store";
 import { evaluateCartDiscount } from "@/lib/discount-utils";
 import { getCustomerOfferUsage, getCustomerTotalOrderCount } from "@/lib/offer-usage-store";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 const GUEST_SESSION_COOKIE_NAME = "shopoholics_cart_session";
 
@@ -272,7 +273,7 @@ async function normalizeCartItem(rawItem: any): Promise<CartItem> {
       if (rawVar) {
         livePrice = parseFloat(rawVar.price || rawVar.regular_price || String(wooProduct.price));
         liveStockStatus = rawVar.purchasable !== false && rawVar.stock_status !== "outofstock";
-        if (rawVar.image?.src) liveImage = rawVar.image.src;
+        if (rawVar.image?.src) liveImage = normalizeWordPressImageUrl(rawVar.image.src);
         if (rawVar.sku) liveSku = rawVar.sku;
         liveVarName = (rawVar.attributes || []).map((a: any) => a.option).join(" / ") || "Selected Variation";
       } else {
@@ -281,7 +282,7 @@ async function normalizeCartItem(rawItem: any): Promise<CartItem> {
         if (matchVar) {
           livePrice = parseFloat(matchVar.price || matchVar.regular_price || String(wooProduct.price));
           liveStockStatus = matchVar.purchasable !== false && matchVar.stock_status !== "outofstock";
-          if (matchVar.image?.src) liveImage = matchVar.image.src;
+          if (matchVar.image?.src) liveImage = normalizeWordPressImageUrl(matchVar.image.src);
           if (matchVar.sku) liveSku = matchVar.sku;
           liveVarName = (matchVar.attributes || []).map((a: any) => a.option).join(" / ") || "Selected Variation";
         }
@@ -472,7 +473,7 @@ export async function POST(request: NextRequest) {
 
       resolvedVariationId = rawVar.id;
       const varPrice = parseFloat(rawVar.price || rawVar.regular_price || String(wooProduct.price));
-      const varImage = rawVar.image?.src || wooProduct.featuredImage;
+      const varImage = normalizeWordPressImageUrl(rawVar.image?.src) || wooProduct.featuredImage;
       const varSku = rawVar.sku || wooProduct.sku || `SKU-${rawVar.id}`;
       const varName = (rawVar.attributes || []).map((a: any) => a.option).join(" / ") || "Selected Variation";
 

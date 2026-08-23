@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedAdminSession } from "@/lib/auth";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -123,11 +124,13 @@ export async function POST(req: NextRequest) {
     }
 
     // Extract the authoritative WordPress source_url
-    const sourceUrl = wpData.source_url || wpData.guid?.rendered || wpData.link;
+    const rawSourceUrl = wpData.source_url || wpData.guid?.rendered || wpData.link;
 
-    if (!sourceUrl) {
+    if (!rawSourceUrl) {
       throw new Error("WordPress Media Library did not return a valid image URL.");
     }
+
+    const sourceUrl = normalizeWordPressImageUrl(rawSourceUrl);
 
     return NextResponse.json({
       success: true,

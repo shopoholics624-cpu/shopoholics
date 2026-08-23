@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 function getWooCredentials() {
   const url = process.env.WOOCOMMERCE_URL;
@@ -73,7 +74,7 @@ export async function GET() {
             quantity: item.quantity,
             subtotal: parseFloat(item.subtotal || "0"),
             total: parseFloat(item.total || "0"),
-            image: item.image?.src || item.product_data?.images?.[0]?.src || "",
+            image: normalizeWordPressImageUrl(item.image?.src || item.product_data?.images?.[0]?.src) || "",
           }))
         : [],
     }));
