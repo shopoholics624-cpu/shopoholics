@@ -786,7 +786,9 @@ export default function ProductDetailClient({
                 }`}
               >
                 {/* eslint-disable-next-img-element */}
-                <img src={img} alt={`Modal thumbnail ${idx}`} className="w-full h-full object-cover" />
+                <div className="w-full h-full p-1 flex items-center justify-center bg-black/40">
+                  <img src={img} alt={`Modal thumbnail ${idx}`} className="max-h-full max-w-full w-auto h-auto object-contain rounded-lg" />
+                </div>
               </button>
             ))}
           </div>

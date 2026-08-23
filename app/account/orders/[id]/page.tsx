@@ -172,11 +172,13 @@ export default function OrderDetailPage({
                   <div key={item.id} className="py-4 first:pt-0 last:pb-0 flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3.5">
                       {item.image ? (
-                        <img
-                          src={item.image}
-                          alt={item.name}
-                          className="w-14 h-14 object-cover rounded-xl border border-[#e3beb8] bg-[#faf5f4] shrink-0"
-                        />
+                        <div className="w-14 h-14 rounded-xl border border-[#e3beb8] bg-[#faf5f4] shrink-0 overflow-hidden p-1 flex items-center justify-center">
+                          <img
+                            src={item.image}
+                            alt={item.name}
+                            className="max-h-full max-w-full w-auto h-auto object-contain"
+                          />
+                        </div>
                       ) : (
                         <div className="w-14 h-14 rounded-xl bg-[#faf5f4] border border-[#e3beb8] flex items-center justify-center text-[#8e706b] shrink-0">
                           <Package className="w-6 h-6 opacity-40" />

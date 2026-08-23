@@ -254,12 +254,12 @@ export function BentoShowcase() {
                   </Link>
                 </div>
 
-                <div className="relative z-10 w-24 h-24 sm:w-32 sm:h-32 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0">
+                <div className="relative z-10 w-24 h-24 sm:w-32 sm:h-32 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0 bg-white/90 p-1 flex items-center justify-center">
                   {/* eslint-disable-next-img-element */}
                   <img
                     src={card1.image}
                     alt={card1.title}
-                    className="w-full h-full object-cover"
+                    className="max-h-full max-w-full w-auto h-auto object-contain"
                   />
                 </div>
               </div>
@@ -287,12 +287,12 @@ export function BentoShowcase() {
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </Link>
 
-                <div className="relative z-10 w-20 h-20 sm:w-28 sm:h-28 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0">
+                <div className="relative z-10 w-20 h-20 sm:w-28 sm:h-28 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0 bg-white/90 p-1 flex items-center justify-center">
                   {/* eslint-disable-next-img-element */}
                   <img
                     src={card2.image}
                     alt={card2.title}
-                    className="w-full h-full object-cover"
+                    className="max-h-full max-w-full w-auto h-auto object-contain"
                   />
                 </div>
               </div>
@@ -311,12 +311,14 @@ export function BentoShowcase() {
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </Link>
 
-                  {/* eslint-disable-next-img-element */}
-                  <img
-                    src={card3.image}
-                    alt={card3.title}
-                    className="w-full h-28 sm:h-36 object-cover rounded-xl group-hover:scale-105 transition-transform duration-500"
-                  />
+                  <div className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-1.5 flex items-center justify-center relative">
+                    {/* eslint-disable-next-img-element */}
+                    <img
+                      src={card3.image}
+                      alt={card3.title}
+                      className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
 
                   <Link
                     href={card3.ctaHref || "/shop"}
@@ -374,11 +376,13 @@ export function BentoShowcase() {
                       title={wishlistProducts[0].title}
                     >
                       {/* eslint-disable-next-img-element */}
-                      <img
-                        src={wishlistProducts[0].featuredImage || wishlistProducts[0].images?.[0] || "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?q=80&w=600&auto=format&fit=crop"}
-                        alt={wishlistProducts[0].title}
-                        className="w-full h-14 sm:h-16 object-cover rounded-md group-hover/item:scale-105 transition-transform"
-                      />
+                      <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-[#F1F0EC] p-1 flex items-center justify-center">
+                        <img
+                          src={wishlistProducts[0].featuredImage || wishlistProducts[0].images?.[0] || "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?q=80&w=600&auto=format&fit=crop"}
+                          alt={wishlistProducts[0].title}
+                          className="max-h-full max-w-full w-auto h-auto object-contain group-hover/item:scale-105 transition-transform"
+                        />
+                      </div>
                       <span className="text-[10px] font-bold text-[#1C1C1A] line-clamp-1 mt-1 px-0.5 block text-center">
                         {wishlistProducts[0].title}
                       </span>
@@ -394,11 +398,13 @@ export function BentoShowcase() {
                         title={item.title}
                       >
                         {/* eslint-disable-next-img-element */}
-                        <img
-                          src={item.image}
-                          alt={item.title}
-                          className="w-full h-14 sm:h-16 object-cover rounded-md group-hover/item:scale-105 transition-transform"
-                        />
+                        <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-[#F1F0EC] p-1 flex items-center justify-center">
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            className="max-h-full max-w-full w-auto h-auto object-contain group-hover/item:scale-105 transition-transform"
+                          />
+                        </div>
                         <span className="text-[10px] font-bold text-[#1C1C1A] line-clamp-1 mt-1 px-0.5 block">
                           {item.title}
                         </span>
@@ -471,12 +477,12 @@ export function BentoShowcase() {
                       </button>
                     </div>
 
-                    <Link href={`/products/${ourPicksProduct.slug}`}>
+                    <Link href={`/products/${ourPicksProduct.slug}`} className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-2 flex items-center justify-center relative block">
                       {/* eslint-disable-next-img-element */}
                       <img
                         src={ourPicksProduct.featuredImage || ourPicksProduct.images?.[0] || ourPicksProduct.image}
                         alt={ourPicksProduct.title || ourPicksProduct.name}
-                        className="w-full h-28 sm:h-36 object-cover rounded-xl group-hover:scale-105 transition-transform duration-500"
+                        className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
                       />
                     </Link>
                   </div>
@@ -551,12 +557,12 @@ export function BentoShowcase() {
                       </button>
                     </div>
 
-                    <Link href={`/products/${bestSellerProduct.slug}`}>
+                    <Link href={`/products/${bestSellerProduct.slug}`} className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-2 flex items-center justify-center relative block">
                       {/* eslint-disable-next-img-element */}
                       <img
                         src={bestSellerProduct.featuredImage || bestSellerProduct.images?.[0] || bestSellerProduct.image}
                         alt={bestSellerProduct.title || bestSellerProduct.name}
-                        className="w-full h-28 sm:h-36 object-cover rounded-xl group-hover:scale-105 transition-transform duration-500"
+                        className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
                       />
                     </Link>
                   </div>
@@ -604,12 +610,12 @@ export function BentoShowcase() {
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </Link>
 
-                <div className="relative z-10 w-20 h-20 sm:w-28 sm:h-28 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0">
+                <div className="relative z-10 w-20 h-20 sm:w-28 sm:h-28 aspect-square rounded-xl sm:rounded-2xl overflow-hidden border-2 border-white shadow-md group-hover:scale-105 transition-transform duration-500 shrink-0 bg-white/90 p-1 flex items-center justify-center">
                   {/* eslint-disable-next-img-element */}
                   <img
                     src={card4.image}
                     alt={card4.title}
-                    className="w-full h-full object-cover"
+                    className="max-h-full max-w-full w-auto h-auto object-contain"
                   />
                 </div>
               </div>

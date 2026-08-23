@@ -21,7 +21,14 @@ export async function GET(
     }
 
     const reviews = await getWooProductReviews(cleanId);
-    return NextResponse.json({ success: true, reviews });
+    return NextResponse.json(
+      { success: true, reviews },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err) {
     console.error("[API /api/products/[id]/reviews GET Error]:", err);
     return NextResponse.json({ success: true, reviews: [] });

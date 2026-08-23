@@ -499,13 +499,13 @@ export function OurProductsSlider() {
                   </div>
 
                   {/* Image Area */}
-                  <div className="relative w-full flex-1 bg-[#f4f2ee] rounded-2xl overflow-hidden my-1">
+                  <div className="relative w-full flex-1 bg-[#f4f2ee] rounded-2xl overflow-hidden my-1 p-2 flex items-center justify-center">
                     {/* eslint-disable-next-img-element */}
                     <img
                       src={item.image}
                       alt={item.title}
                       draggable={false}
-                      className="w-full h-full object-cover rounded-2xl select-none pointer-events-none"
+                      className="max-h-full max-w-full w-auto h-auto object-contain rounded-xl select-none pointer-events-none"
                     />
                   </div>
 

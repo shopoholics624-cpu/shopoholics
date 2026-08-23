@@ -191,11 +191,13 @@ export default function CustomerOrdersPage() {
                       >
                         <div className="flex items-center gap-3">
                           {item.image ? (
-                            <img
-                              src={item.image}
-                              alt={item.name}
-                              className="w-10 h-10 object-cover rounded-lg border border-[#e3beb8] bg-white shrink-0"
-                            />
+                            <div className="w-10 h-10 rounded-lg border border-[#e3beb8] bg-white shrink-0 overflow-hidden p-0.5 flex items-center justify-center">
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                className="max-h-full max-w-full w-auto h-auto object-contain"
+                              />
+                            </div>
                           ) : (
                             <div className="w-10 h-10 rounded-lg bg-white border border-[#e3beb8] flex items-center justify-center text-[#8e706b] shrink-0">
                               <Package className="w-5 h-5 opacity-50" />

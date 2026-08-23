@@ -41,12 +41,12 @@ export function FreeGiftBundleCard({ bundle }: FreeGiftBundleCardProps) {
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 items-center z-10 relative">
         {/* Free Gift Image */}
         <div className="sm:col-span-4 relative">
-          <div className="w-full h-20 sm:h-24 rounded-lg bg-white p-1.5 border border-[#e3beb8]/40 shadow-xs overflow-hidden flex items-center justify-center group-hover:scale-105 transition-transform duration-500">
+          <div className="w-full h-20 sm:h-24 rounded-lg bg-[#f8f7f5] p-1.5 border border-[#e3beb8]/40 shadow-xs overflow-hidden flex items-center justify-center group-hover:scale-105 transition-transform duration-500 relative">
             {/* eslint-disable-next-img-element */}
             <img
               src={bundle.giftImage}
               alt={bundle.giftTitle}
-              className="w-full h-full object-cover rounded-md"
+              className="max-h-full max-w-full w-auto h-auto object-contain rounded-md"
             />
             <span className="absolute top-1 right-1 px-1.5 py-0.5 bg-[#8b0000] text-white font-extrabold text-[8px] uppercase tracking-wider rounded shadow-xs">
               FREE

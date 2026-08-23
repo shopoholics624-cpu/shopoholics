@@ -160,12 +160,12 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
         </div>
 
         {/* Product Image Link */}
-        <Link href={`/products/${product.slug}`} className="block my-1 overflow-hidden rounded-xl bg-white p-1 sm:p-0">
+        <Link href={`/products/${product.slug}`} className="my-1 overflow-hidden rounded-xl bg-[#f8f7f5]/80 p-2 relative h-32 sm:h-44 w-full flex items-center justify-center">
           {/* eslint-disable-next-img-element */}
           <img
             src={product.featuredImage}
             alt={product.title}
-            className="w-full h-28 sm:h-44 object-cover object-center group-hover:scale-105 transition-transform duration-500 rounded-lg sm:rounded-xl"
+            className="max-h-full max-w-full w-auto h-auto object-contain object-center group-hover:scale-105 transition-transform duration-500 rounded-lg"
           />
         </Link>
 

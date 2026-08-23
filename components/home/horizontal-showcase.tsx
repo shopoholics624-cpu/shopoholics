@@ -245,12 +245,12 @@ export function HorizontalShowcase() {
                       {/* Ambient Halo Glow */}
                       <div className="absolute -inset-4 bg-gradient-to-r from-[#8b0000] to-[#e51c10] rounded-3xl opacity-15 blur-2xl animate-pulse" />
 
-                      <div className="relative rounded-3xl p-3 bg-white border border-[#e3beb8] shadow-2xl overflow-hidden">
+                      <div className="relative rounded-3xl p-3 bg-[#f8f7f5] border border-[#e3beb8] shadow-2xl overflow-hidden flex items-center justify-center h-[380px] xl:h-[440px]">
                         {/* eslint-disable-next-img-element */}
                         <img
                           src={panel.image}
                           alt={panel.headline}
-                          className="w-full h-[380px] xl:h-[440px] object-cover rounded-2xl"
+                          className="max-h-full max-w-full w-auto h-auto object-contain rounded-2xl"
                         />
                       </div>
                     </div>
@@ -331,12 +331,12 @@ export function HorizontalShowcase() {
               </div>
             </div>
 
-            <div className="w-full sm:w-1/2 relative z-10">
+            <div className="w-full sm:w-1/2 relative z-10 h-44 sm:h-64 rounded-2xl border border-[#e3beb8]/60 shadow-md bg-[#f8f7f5] p-2 overflow-hidden flex items-center justify-center">
               {/* eslint-disable-next-img-element */}
               <img
                 src={featuredSmartphone.image}
                 alt={featuredSmartphone.headline}
-                className="w-full h-44 sm:h-64 object-cover rounded-2xl border border-[#e3beb8]/60 shadow-md"
+                className="max-h-full max-w-full w-auto h-auto object-contain rounded-xl"
               />
             </div>
           </motion.div>
@@ -364,12 +364,14 @@ export function HorizontalShowcase() {
                     </span>
                   </div>
 
-                  {/* eslint-disable-next-img-element */}
-                  <img
-                    src={item.image}
-                    alt={item.headline}
-                    className="w-full h-28 sm:h-44 object-cover rounded-xl sm:rounded-2xl border border-[#e3beb8]/40 shadow-sm group-hover:scale-[1.02] transition-transform duration-300"
-                  />
+                  <div className="w-full h-28 sm:h-44 rounded-xl sm:rounded-2xl border border-[#e3beb8]/40 shadow-sm bg-[#f8f7f5] p-2 overflow-hidden flex items-center justify-center">
+                    {/* eslint-disable-next-img-element */}
+                    <img
+                      src={item.image}
+                      alt={item.headline}
+                      className="max-h-full max-w-full w-auto h-auto object-contain rounded-lg group-hover:scale-[1.02] transition-transform duration-300"
+                    />
+                  </div>
 
                   <div className="space-y-1">
                     <h3 className="text-xs sm:text-base font-bold text-[#261816] group-hover:text-[#8b0000] transition-colors leading-snug line-clamp-1">

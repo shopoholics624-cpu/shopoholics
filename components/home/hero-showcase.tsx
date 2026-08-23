@@ -6,6 +6,8 @@ import { DemoLink as Link } from "@/components/demo/demo-link";
 import { HeroSlide } from "@/types/homepage";
 import { DEFAULT_HERO_SLIDES } from "@/constants/homepage";
 
+import { normalizeWordPressImageUrl } from "@/lib/utils";
+
 function getSlideHref(slide: HeroSlide): string | null {
   if (slide.redirectType === "none") return null;
   if (slide.redirectType === "product") return `/products/${slide.redirectValue || ""}`;
@@ -96,6 +98,9 @@ export function HeroShowcase() {
   const slide = slides[validIndex] || slides[0] || DEFAULT_HERO_SLIDES[0];
   const slideHref = getSlideHref(slide);
   const hasMobileImage = Boolean(slide.mobileImage && slide.mobileImage.trim() !== "");
+  const desktopSrc = normalizeWordPressImageUrl(slide.desktopImage);
+  const mobileSrc = hasMobileImage ? normalizeWordPressImageUrl(slide.mobileImage) : desktopSrc;
+  const isFirstLCP = validIndex === 0;
 
   return (
     <section
@@ -120,51 +125,51 @@ export function HeroShowcase() {
               href={slideHref}
               className="block w-full h-full cursor-pointer relative"
             >
-              {/* Desktop / Laptop View: Screens >= 1024px (1920x1080 / 16:9 - 100% full image, no cropping) */}
-              <div className="hidden lg:block w-full h-full relative">
+              <picture className="w-full h-full block">
+                {hasMobileImage && (
+                  <source
+                    media="(max-width: 1023px)"
+                    srcSet={mobileSrc}
+                  />
+                )}
+                <source
+                  media="(min-width: 1024px)"
+                  srcSet={desktopSrc}
+                />
                 {/* eslint-disable-next-img-element */}
                 <img
-                  src={slide.desktopImage}
+                  src={desktopSrc}
                   alt={slide.alt || slide.title}
                   className="w-full h-full object-contain object-center block"
-                  loading="eager"
+                  loading={isFirstLCP ? "eager" : "lazy"}
+                  fetchPriority={isFirstLCP ? "high" : "low"}
+                  decoding={isFirstLCP ? "sync" : "async"}
                 />
-              </div>
-
-              {/* Tablet / Mobile View: Screens < 1024px (1080x1920 / 9:16 - 100% full image, no cropping) */}
-              <div className="block lg:hidden w-full h-full relative">
-                {/* eslint-disable-next-img-element */}
-                <img
-                  src={hasMobileImage ? slide.mobileImage!.trim() : slide.desktopImage}
-                  alt={slide.alt || slide.title}
-                  className="w-full h-full object-contain object-center block"
-                  loading="eager"
-                />
-              </div>
+              </picture>
             </Link>
           ) : (
             <div className="w-full h-full relative cursor-default">
-              {/* Desktop / Laptop View: Screens >= 1024px (1920x1080 / 16:9 - 100% full image, no cropping) */}
-              <div className="hidden lg:block w-full h-full relative">
+              <picture className="w-full h-full block">
+                {hasMobileImage && (
+                  <source
+                    media="(max-width: 1023px)"
+                    srcSet={mobileSrc}
+                  />
+                )}
+                <source
+                  media="(min-width: 1024px)"
+                  srcSet={desktopSrc}
+                />
                 {/* eslint-disable-next-img-element */}
                 <img
-                  src={slide.desktopImage}
+                  src={desktopSrc}
                   alt={slide.alt || slide.title}
                   className="w-full h-full object-contain object-center block"
-                  loading="eager"
+                  loading={isFirstLCP ? "eager" : "lazy"}
+                  fetchPriority={isFirstLCP ? "high" : "low"}
+                  decoding={isFirstLCP ? "sync" : "async"}
                 />
-              </div>
-
-              {/* Tablet / Mobile View: Screens < 1024px (1080x1920 / 9:16 - 100% full image, no cropping) */}
-              <div className="block lg:hidden w-full h-full relative">
-                {/* eslint-disable-next-img-element */}
-                <img
-                  src={hasMobileImage ? slide.mobileImage!.trim() : slide.desktopImage}
-                  alt={slide.alt || slide.title}
-                  className="w-full h-full object-contain object-center block"
-                  loading="eager"
-                />
-              </div>
+              </picture>
             </div>
           )}
         </motion.div>

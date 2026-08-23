@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getHomepageConfig } from "@/lib/homepage-store";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -10,7 +11,14 @@ export async function GET() {
     const config = await getHomepageConfig();
     const activeSlides = (config.heroSlides || [])
       .filter((s) => s.isEnabled !== false)
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((s) => ({
+        ...s,
+        desktopImage: normalizeWordPressImageUrl(s.desktopImage),
+        mobileImage: s.mobileImage
+          ? normalizeWordPressImageUrl(s.mobileImage)
+          : normalizeWordPressImageUrl(s.desktopImage),
+      }));
 
     return NextResponse.json(
       {
@@ -20,10 +28,7 @@ export async function GET() {
       },
       {
         headers: {
-          "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0, s-maxage=0",
-          Pragma: "no-cache",
-          Expires: "0",
-          "Surrogate-Control": "no-store",
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120",
         },
       }
     );

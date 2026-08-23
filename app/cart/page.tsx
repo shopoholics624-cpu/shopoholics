@@ -84,12 +84,12 @@ export default function CartPage() {
                       className="bg-gradient-to-r from-[#ffe9e6]/80 via-white to-[#fff0ee]/80 rounded-3xl p-5 border-2 border-[#8b0000]/30 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 relative overflow-hidden"
                     >
                       <div className="flex items-center gap-4">
-                        <div className="relative">
+                        <div className="relative w-20 h-20 shrink-0 rounded-2xl border border-[#e3beb8] bg-[#f8f7f5] overflow-hidden p-1 flex items-center justify-center">
                           {/* eslint-disable-next-img-element */}
                           <img
                             src={item.selectedVariant.image || item.product.featuredImage}
                             alt={item.product.title}
-                            className="w-20 h-20 object-cover rounded-2xl border border-[#e3beb8]"
+                            className="max-h-full max-w-full w-auto h-auto object-contain"
                           />
                           <span className="absolute -top-2 -left-2 px-2 py-0.5 bg-[#8b0000] text-white text-[8px] font-extrabold uppercase rounded-full shadow-md">
                             FREE
@@ -140,12 +140,14 @@ export default function CartPage() {
                     }`}
                   >
                     <div className="flex items-center gap-4">
-                      {/* eslint-disable-next-img-element */}
-                      <img
-                        src={item.selectedVariant.image || item.product.featuredImage}
-                        alt={item.product.title}
-                        className="w-20 h-20 object-cover rounded-2xl border border-[#e3beb8]"
-                      />
+                      <div className="w-20 h-20 shrink-0 rounded-2xl border border-[#e3beb8] bg-[#f8f7f5] overflow-hidden p-1 flex items-center justify-center">
+                        {/* eslint-disable-next-img-element */}
+                        <img
+                          src={item.selectedVariant.image || item.product.featuredImage}
+                          alt={item.product.title}
+                          className="max-h-full max-w-full w-auto h-auto object-contain"
+                        />
+                      </div>
 
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">

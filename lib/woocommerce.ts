@@ -1,6 +1,7 @@
 import { Product, CategoryType, LifestyleType, ProductVariant, ProductStructuredInfo, ProductCategoryMeta } from "@/types/product";
 import { WooProduct, WooCategory, WooBrand, WooProductQueryParams, WooProductVariation } from "@/types/woocommerce";
 import { isColourAttribute, formatVariationAttributeLabel, formatAttributeValue, getColorHex } from "@/lib/attribute-utils";
+import { normalizeWordPressImageUrl } from "@/lib/utils";
 
 /**
  * Utility to decode common HTML entities returned by WooCommerce API (e.g. &amp; -> &)
@@ -127,7 +128,9 @@ export function transformWooProductToProduct(
 
   // Images
   const fallbackImage = "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?q=80&w=1200&auto=format&fit=crop";
-  const images = woo.images?.length > 0 ? woo.images.map((img) => img.src) : [fallbackImage];
+  const images = woo.images?.length > 0
+    ? woo.images.map((img) => normalizeWordPressImageUrl(img.src)).filter(Boolean)
+    : [fallbackImage];
   const featuredImage = images[0] || fallbackImage;
 
   // Extract raw WooCommerce description and short_description independently
@@ -230,7 +233,7 @@ export function transformWooProductToProduct(
         attributes: attrDict,
         price: vCurrentPrice,
         originalPrice: vRegularPrice > vCurrentPrice ? vRegularPrice : undefined,
-        image: v.image?.src || featuredImage,
+        image: normalizeWordPressImageUrl(v.image?.src) || featuredImage,
         inStock: v.purchasable !== false && v.stock_status !== "outofstock",
         stockStatus: v.stock_status || "instock",
       };
@@ -486,7 +489,7 @@ export async function getWooProducts(params?: WooProductQueryParams): Promise<{
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 60 },
     });
 
     if (!res.ok) {
@@ -637,7 +640,7 @@ export async function getWooProductVariations(productId: string | number): Promi
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 60 },
     });
 
     if (!res.ok) return [];
@@ -667,7 +670,7 @@ export async function getWooVariationById(
           Authorization: creds.authHeader,
           "Content-Type": "application/json",
         },
-        cache: "no-store",
+        next: { revalidate: 60 },
       }
     );
 
@@ -696,7 +699,7 @@ export async function getWooProductBySlug(slug: string): Promise<Product | null>
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 60 },
     });
 
     if (!res.ok) return null;
@@ -734,7 +737,7 @@ export async function getWooProductById(id: string | number): Promise<Product | 
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 60 },
     });
 
     if (!res.ok) return null;
@@ -753,12 +756,19 @@ export async function getWooProductById(id: string | number): Promise<Product | 
   }
 }
 
+let cachedCategories: { data: WooCategory[]; expiresAt: number } | null = null;
+
 /**
- * Fetches WooCommerce product categories (Server-side only).
+ * Fetches WooCommerce product categories with in-memory TTL caching (Server-side only).
  */
-export async function getWooCategories(): Promise<WooCategory[]> {
+export async function getWooCategories(forceFresh = false): Promise<WooCategory[]> {
+  const now = Date.now();
+  if (!forceFresh && cachedCategories && cachedCategories.expiresAt > now) {
+    return cachedCategories.data;
+  }
+
   const creds = getWooCommerceCredentials();
-  if (!creds) return [];
+  if (!creds) return cachedCategories?.data || [];
 
   try {
     const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/categories?per_page=100`, {
@@ -767,18 +777,26 @@ export async function getWooCategories(): Promise<WooCategory[]> {
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 300 },
     });
 
-    if (!res.ok) return [];
+    if (!res.ok) return cachedCategories?.data || [];
     const rawCategories: WooCategory[] = await res.json();
-    return rawCategories.map((c) => ({
+    const mapped = rawCategories.map((c) => ({
       ...c,
       name: decodeHtmlEntities(c.name),
+      image: c.image ? { ...c.image, src: normalizeWordPressImageUrl(c.image.src) } : undefined,
     }));
+
+    cachedCategories = {
+      data: mapped,
+      expiresAt: now + 5 * 60 * 1000, // 5 minutes TTL
+    };
+
+    return mapped;
   } catch (error) {
     console.error("[WooCommerce Service] Failed to fetch categories:", error instanceof Error ? error.message : error);
-    return [];
+    return cachedCategories?.data || [];
   }
 }
 
@@ -831,12 +849,19 @@ export async function getWooCategoryBySlug(slugOrId: string): Promise<WooCategor
   );
 }
 
+let cachedBrands: { data: WooBrand[]; expiresAt: number } | null = null;
+
 /**
- * Fetches WooCommerce product brands from /wp-json/wc/v3/products/brands (Server-side only).
+ * Fetches WooCommerce product brands with in-memory TTL caching (Server-side only).
  */
-export async function getWooBrands(): Promise<WooBrand[]> {
+export async function getWooBrands(forceFresh = false): Promise<WooBrand[]> {
+  const now = Date.now();
+  if (!forceFresh && cachedBrands && cachedBrands.expiresAt > now) {
+    return cachedBrands.data;
+  }
+
   const creds = getWooCommerceCredentials();
-  if (!creds) return [];
+  if (!creds) return cachedBrands?.data || [];
 
   try {
     const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/brands?per_page=100`, {
@@ -845,18 +870,26 @@ export async function getWooBrands(): Promise<WooBrand[]> {
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
+      next: { revalidate: 300 },
     });
 
-    if (!res.ok) return [];
+    if (!res.ok) return cachedBrands?.data || [];
     const rawBrands: WooBrand[] = await res.json();
-    return rawBrands.map((b) => ({
+    const mapped = rawBrands.map((b) => ({
       ...b,
       name: decodeHtmlEntities(b.name),
+      image: b.image ? { ...b.image, src: normalizeWordPressImageUrl(b.image.src) } : undefined,
     }));
+
+    cachedBrands = {
+      data: mapped,
+      expiresAt: now + 5 * 60 * 1000, // 5 minutes TTL
+    };
+
+    return mapped;
   } catch (error) {
     console.error("[WooCommerce Service] Failed to fetch brands:", error instanceof Error ? error.message : error);
-    return [];
+    return cachedBrands?.data || [];
   }
 }
 
@@ -1089,13 +1122,20 @@ export async function getWooProductReviews(productId: string | number): Promise<
   }
 }
 
+let cachedReviewsMap: { data: Map<string, { rating: number; reviewCount: number }>; expiresAt: number } | null = null;
+
 /**
- * Fetches approved review summaries across products in a single call to map actual ratings/counts.
+ * Fetches approved review summaries across products with in-memory TTL caching.
  */
-export async function getWooApprovedReviewsSummaryMap(): Promise<Map<string, { rating: number; reviewCount: number }>> {
+export async function getWooApprovedReviewsSummaryMap(forceFresh = false): Promise<Map<string, { rating: number; reviewCount: number }>> {
+  const now = Date.now();
+  if (!forceFresh && cachedReviewsMap && cachedReviewsMap.expiresAt > now) {
+    return cachedReviewsMap.data;
+  }
+
   const map = new Map<string, { rating: number; reviewCount: number }>();
   const creds = getWooCommerceCredentials();
-  if (!creds) return map;
+  if (!creds) return cachedReviewsMap?.data || map;
 
   try {
     const res = await fetch(
@@ -1106,14 +1146,14 @@ export async function getWooApprovedReviewsSummaryMap(): Promise<Map<string, { r
           Authorization: creds.authHeader,
           "Content-Type": "application/json",
         },
-        cache: "no-store",
+        next: { revalidate: 300 },
         signal: AbortSignal.timeout(5000),
       }
     );
 
-    if (!res.ok) return map;
+    if (!res.ok) return cachedReviewsMap?.data || map;
     const rawReviews: any[] = await res.json();
-    if (!Array.isArray(rawReviews)) return map;
+    if (!Array.isArray(rawReviews)) return cachedReviewsMap?.data || map;
 
     const stats = new Map<string, { sum: number; count: number }>();
     for (const r of rawReviews) {
@@ -1133,10 +1173,15 @@ export async function getWooApprovedReviewsSummaryMap(): Promise<Map<string, { r
       }
     });
 
+    cachedReviewsMap = {
+      data: map,
+      expiresAt: now + 5 * 60 * 1000, // 5 minutes TTL
+    };
+
     return map;
   } catch (error) {
     console.warn("[WooCommerce Service] Failed to fetch reviews summary map:", error);
-    return map;
+    return cachedReviewsMap?.data || map;
   }
 }
 

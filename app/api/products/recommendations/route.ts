@@ -41,7 +41,14 @@ export async function GET(request: NextRequest) {
     // Randomize / shuffle selection up to 4 products
     const shuffled = [...uniqueProducts].sort(() => 0.5 - Math.random()).slice(0, 4);
 
-    return NextResponse.json({ success: true, products: shuffled });
+    return NextResponse.json(
+      { success: true, products: shuffled },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120",
+        },
+      }
+    );
   } catch (err) {
     console.error("[API /api/products/recommendations GET Error]:", err);
     return NextResponse.json({ success: true, products: [] });

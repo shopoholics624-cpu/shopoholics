@@ -210,12 +210,14 @@ export default function ComparePage() {
                     </button>
 
                     <div>
-                      {/* eslint-disable-next-img-element */}
-                      <img
-                        src={product.featuredImage}
-                        alt={product.title}
-                        className="w-full h-32 sm:h-36 object-cover object-center rounded-xl bg-white p-1 border border-[#e3beb8]/40 mb-2"
-                      />
+                      <div className="w-full h-32 sm:h-36 overflow-hidden rounded-xl bg-white p-1.5 border border-[#e3beb8]/40 mb-2 flex items-center justify-center relative">
+                        {/* eslint-disable-next-img-element */}
+                        <img
+                          src={product.featuredImage}
+                          alt={product.title}
+                          className="max-h-full max-w-full w-auto h-auto object-contain object-center rounded-lg"
+                        />
+                      </div>
 
                       <RatingStars rating={product.rating || 0} reviewCount={product.reviewCount || 0} size={11} />
                       
