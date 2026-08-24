@@ -8,7 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 const WishlistContext = createContext<WishlistContextType | undefined>(undefined);
 
 export function WishlistProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isHydrated: isAuthHydrated } = useAuth();
   const [wishlistKey, setWishlistKey] = useState<string>("guest");
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [wishlistProducts, setWishlistProducts] = useState<Product[]>([]);
@@ -51,10 +51,11 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Initial sync on mount and when authentication state changes
+  // Initial sync on mount once auth hydration is complete
   useEffect(() => {
+    if (!isAuthHydrated) return;
     fetchWishlist();
-  }, [fetchWishlist, isAuthenticated]);
+  }, [fetchWishlist, isAuthenticated, isAuthHydrated]);
 
   const isInWishlist = useCallback(
     (productId: string) => {

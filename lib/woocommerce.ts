@@ -1029,13 +1029,20 @@ export interface WooReview {
   verified: boolean;
 }
 
+let cachedCustomerMap: { data: Map<string, string>; expiresAt: number } | null = null;
+
 /**
  * Fetches WooCommerce customers and builds a map of email/username -> first_name
  */
-export async function getWooCustomerFirstNameMap(): Promise<Map<string, string>> {
+export async function getWooCustomerFirstNameMap(forceFresh = false): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (!forceFresh && cachedCustomerMap && cachedCustomerMap.expiresAt > now) {
+    return cachedCustomerMap.data;
+  }
+
   const map = new Map<string, string>();
   const creds = getWooCommerceCredentials();
-  if (!creds) return map;
+  if (!creds) return cachedCustomerMap?.data || map;
 
   try {
     const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers?per_page=100`, {
@@ -1044,13 +1051,13 @@ export async function getWooCustomerFirstNameMap(): Promise<Map<string, string>>
         Authorization: creds.authHeader,
         "Content-Type": "application/json",
       },
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
+      next: { revalidate: 600 },
+      signal: AbortSignal.timeout(15000),
     });
 
-    if (!res.ok) return map;
+    if (!res.ok) return cachedCustomerMap?.data || map;
     const customers: any[] = await res.json();
-    if (!Array.isArray(customers)) return map;
+    if (!Array.isArray(customers)) return cachedCustomerMap?.data || map;
 
     for (const c of customers) {
       const firstName = (c.first_name || "").trim();
@@ -1072,24 +1079,38 @@ export async function getWooCustomerFirstNameMap(): Promise<Map<string, string>>
         }
       }
     }
+
+    cachedCustomerMap = {
+      data: map,
+      expiresAt: now + 10 * 60 * 1000, // 10 minutes TTL
+    };
+
     return map;
   } catch (err) {
     console.warn("[WooCommerce Service] Failed to fetch customer first name map:", err);
-    return map;
+    return cachedCustomerMap?.data || map;
   }
 }
+
+const cachedProductReviews = new Map<string, { data: WooReview[]; expiresAt: number }>();
 
 /**
  * Fetches WooCommerce product reviews for a specific product (Server-side only).
  */
-export async function getWooProductReviews(productId: string | number): Promise<WooReview[]> {
+export async function getWooProductReviews(productId: string | number, forceFresh = false): Promise<WooReview[]> {
   const creds = getWooCommerceCredentials();
   if (!creds || !productId) return [];
 
-  try {
-    const cleanId = String(productId).replace(/\D/g, "");
-    if (!cleanId) return [];
+  const cleanId = String(productId).replace(/\D/g, "");
+  if (!cleanId) return [];
 
+  const now = Date.now();
+  const cached = cachedProductReviews.get(cleanId);
+  if (!forceFresh && cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+
+  try {
     const [res, customerMap] = await Promise.all([
       fetch(
         `${creds.baseUrl}/wp-json/wc/v3/products/reviews?product=${cleanId}&status=approved&per_page=20`,
@@ -1099,18 +1120,18 @@ export async function getWooProductReviews(productId: string | number): Promise<
             Authorization: creds.authHeader,
             "Content-Type": "application/json",
           },
-          cache: "no-store",
-          signal: AbortSignal.timeout(5000),
+          next: { revalidate: 300 },
+          signal: AbortSignal.timeout(15000),
         }
       ),
       getWooCustomerFirstNameMap(),
     ]);
 
-    if (!res.ok) return [];
+    if (!res.ok) return cached?.data || [];
     const rawReviews: any[] = await res.json();
-    if (!Array.isArray(rawReviews)) return [];
+    if (!Array.isArray(rawReviews)) return cached?.data || [];
 
-    return rawReviews.map((r: any) => {
+    const reviews: WooReview[] = rawReviews.map((r: any) => {
       const rawEmail = (r.reviewer_email || r.reviewer || "").toLowerCase().trim();
       const localPart = rawEmail.includes("@") ? rawEmail.split("@")[0].trim() : rawEmail;
 
@@ -1130,9 +1151,16 @@ export async function getWooProductReviews(productId: string | number): Promise<
         verified: Boolean(r.verified),
       };
     });
+
+    cachedProductReviews.set(cleanId, {
+      data: reviews,
+      expiresAt: now + 5 * 60 * 1000, // 5 minutes TTL
+    });
+
+    return reviews;
   } catch (error) {
     console.warn(`[WooCommerce Service] Failed to fetch reviews for product ${productId}:`, error);
-    return [];
+    return cached?.data || [];
   }
 }
 

@@ -41,6 +41,7 @@ interface CartContextType {
   gstDetails: GstDetails;
   setGstDetails: React.Dispatch<React.SetStateAction<GstDetails>>;
   isSyncing: boolean;
+  isHydrated: boolean;
   updatingItemIds: Record<string, boolean>;
   deletingItemIds: Record<string, boolean>;
 }
@@ -81,7 +82,7 @@ const defaultGstDetails: GstDetails = {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isHydrated: isAuthHydrated } = useAuth();
   const [items, setItems] = useState<CartItem[]>([]);
   const [wooTotals, setWooTotals] = useState<WooCommerceCartTotals>({
     subtotal: 0,
@@ -104,6 +105,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   // Sync cart from authoritative WooCommerce/server endpoint on mount and auth changes
   useEffect(() => {
+    if (!isAuthHydrated) return;
     let isMounted = true;
     const seq = ++requestSeqRef.current;
 
@@ -114,10 +116,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
     async function syncInitialCart() {
       try {
-        const res = await fetch(`/api/cart?_t=${Date.now()}`, {
-          cache: "no-store",
-          headers: { "Cache-Control": "no-cache" },
-        });
+        const res = await fetch("/api/cart");
 
         if (res.ok) {
           const data = await res.json();
@@ -143,7 +142,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, isAuthHydrated]);
 
   const addToCartAsync = useCallback(
     async (
@@ -409,6 +408,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         gstDetails,
         setGstDetails,
         isSyncing,
+        isHydrated,
         updatingItemIds,
         deletingItemIds,
       }}
