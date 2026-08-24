@@ -23,13 +23,7 @@ export function PromoDealsShowcase() {
     let isMounted = true;
     async function fetchOffers() {
       try {
-        const res = await fetch(`/api/homepage/offers?_t=${Date.now()}`, {
-          cache: "no-store",
-          headers: {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            Pragma: "no-cache",
-          },
-        });
+        const res = await fetch("/api/homepage/offers");
         if (res.ok) {
           const data = await res.json();
           if (isMounted && data.success && Array.isArray(data.offers)) {

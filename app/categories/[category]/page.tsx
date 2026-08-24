@@ -27,13 +27,7 @@ export default function CategoryPage({
     async function fetchCategoryProducts() {
       setIsLoading(true);
       try {
-        const res = await fetch(`/api/products?category=${encodeURIComponent(categoryKey)}`, {
-          cache: "no-store",
-          headers: {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            Pragma: "no-cache",
-          },
-        });
+        const res = await fetch(`/api/products?category=${encodeURIComponent(categoryKey)}`);
         if (res.ok) {
           const data = await res.json();
           if (isMounted && data.success && Array.isArray(data.products)) {

@@ -24,16 +24,8 @@ export function BentoShowcase() {
     async function loadBentoData() {
       try {
         const [cardsRes, prodRes] = await Promise.all([
-          fetch(`/api/homepage/cards?_t=${Date.now()}`, {
-            cache: "no-store",
-            headers: {
-              "Cache-Control": "no-cache, no-store, must-revalidate",
-              Pragma: "no-cache",
-            },
-          }),
-          fetch("/api/products?per_page=100", {
-            cache: "no-store",
-          }),
+          fetch("/api/homepage/cards"),
+          fetch("/api/products?per_page=24"),
         ]);
 
         if (cardsRes.ok) {

@@ -165,6 +165,8 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
           <img
             src={product.featuredImage}
             alt={product.title}
+            loading="lazy"
+            decoding="async"
             className="max-h-full max-w-full w-auto h-auto object-contain object-center group-hover:scale-105 transition-transform duration-500 rounded-lg"
           />
         </Link>

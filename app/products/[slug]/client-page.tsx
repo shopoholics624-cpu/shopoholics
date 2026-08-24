@@ -89,13 +89,7 @@ export default function ProductDetailClient({
     let isMounted = true;
     async function fetchFreshWooProduct() {
       try {
-        const res = await fetch(`/api/products?slug=${encodeURIComponent(slug)}`, {
-          cache: "no-store",
-          headers: {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            Pragma: "no-cache",
-          },
-        });
+        const res = await fetch(`/api/products?slug=${encodeURIComponent(slug)}`);
         if (res.ok) {
           const data = await res.json();
           if (isMounted && data.success) {
@@ -388,9 +382,12 @@ export default function ProductDetailClient({
               className="relative rounded-2xl sm:rounded-3xl bg-[#fff8f6] p-4 sm:p-6 border border-[#e3beb8]/60 shadow-lux overflow-hidden w-full h-[280px] sm:h-[360px] lg:h-[420px] flex items-center justify-center cursor-zoom-in group"
             >
               {/* eslint-disable-next-img-element */}
+              {/* eslint-disable-next-img-element */}
               <img
                 src={product.images[selectedImageIndex] || activeVariant.image || product.featuredImage}
                 alt={product.title}
+                fetchPriority="high"
+                decoding="async"
                 className="max-h-full max-w-full object-contain rounded-xl sm:rounded-2xl transition-all duration-300 group-hover:scale-105"
               />
 
@@ -418,7 +415,13 @@ export default function ProductDetailClient({
                   }`}
                 >
                   {/* eslint-disable-next-img-element */}
-                  <img src={img} alt={`Thumbnail ${idx}`} className="max-h-full max-w-full object-contain rounded-lg" />
+                  <img
+                    src={img}
+                    alt={`Thumbnail ${idx}`}
+                    loading="lazy"
+                    decoding="async"
+                    className="max-h-full max-w-full object-contain rounded-lg"
+                  />
                 </button>
               ))}
             </div>

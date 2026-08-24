@@ -107,7 +107,6 @@ function ShopContent() {
         }
 
         const res = await fetch(`/api/products?${query.toString()}`, {
-          cache: "no-store",
           signal: controller.signal,
         });
 

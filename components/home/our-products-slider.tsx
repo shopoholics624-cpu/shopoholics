@@ -112,16 +112,8 @@ export function OurProductsSlider() {
     async function loadSliderData() {
       try {
         const [cardsRes, catRes] = await Promise.all([
-          fetch(`/api/homepage/cards?_t=${Date.now()}`, {
-            cache: "no-store",
-            headers: {
-              "Cache-Control": "no-cache, no-store, must-revalidate",
-              Pragma: "no-cache",
-            },
-          }),
-          fetch("/api/categories?include_empty=true", {
-            cache: "no-store",
-          }),
+          fetch("/api/homepage/cards"),
+          fetch("/api/categories?include_empty=true"),
         ]);
 
         if (cardsRes.ok) {
