@@ -94,12 +94,14 @@ export default function WishlistPage() {
                 >
                   <div>
                     {/* Image & Remove Action */}
-                    <div className="relative mb-3 rounded-2xl overflow-hidden bg-[#f8f7f5]/80 p-2 border border-[#e3beb8]/30 h-44 flex items-center justify-center">
+                    <div className="relative mb-3 rounded-2xl overflow-hidden bg-white p-2.5 sm:p-3.5 w-full aspect-square flex items-center justify-center">
                       {/* eslint-disable-next-img-element */}
                       <img
                         src={product.featuredImage}
                         alt={product.title}
-                        className="max-h-full max-w-full w-auto h-auto object-contain object-center group-hover:scale-105 transition-transform duration-500 rounded-xl"
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-contain object-center group-hover:scale-105 transition-transform duration-500"
                       />
 
                       <button

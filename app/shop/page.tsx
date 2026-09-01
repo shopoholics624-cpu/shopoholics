@@ -316,7 +316,7 @@ function ShopContent() {
                     className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#e5e4de] shadow-2xs animate-pulse space-y-3"
                   >
                     <div className="h-4 w-20 bg-[#f1f0eb] rounded-full" />
-                    <div className="h-32 sm:h-44 bg-[#f8f7f5] rounded-xl w-full" />
+                    <div className="aspect-square bg-[#f8f7f5] rounded-xl w-full" />
                     <div className="space-y-2 pt-1">
                       <div className="h-4 bg-[#f1f0eb] rounded w-3/4" />
                       <div className="h-3 bg-[#f8f7f5] rounded w-1/2" />

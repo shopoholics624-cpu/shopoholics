@@ -27,7 +27,7 @@ export function ProductGrid({
           >
             <div className="space-y-3">
               {/* Image Shimmer */}
-              <div className="aspect-square sm:aspect-4/3 bg-[#f5f4f0] rounded-xl sm:rounded-2xl w-full" />
+              <div className="aspect-square bg-[#f5f4f0] rounded-xl sm:rounded-2xl w-full" />
 
               {/* Meta & Title */}
               <div className="space-y-2 pt-1">

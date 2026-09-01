@@ -294,7 +294,7 @@ export function BentoShowcase() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Card 3: Bottom-Left Card */}
               {card3 && card3.isEnabled === true && (
-                <div className="relative z-0 hover:z-20 rounded-2xl sm:rounded-3xl p-4 bg-[#F1F0EC] hover:bg-[#E6E5DF] border border-[#D4D3CD] hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 shadow-sm overflow-hidden min-h-[190px] flex flex-col justify-between group">
+                <div className="relative z-0 hover:z-20 rounded-2xl sm:rounded-3xl p-4 bg-white border border-[#D4D3CD] hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 shadow-sm overflow-hidden min-h-[190px] flex flex-col justify-between group">
                   <Link
                     href={card3.ctaHref || "/shop"}
                     className="absolute top-3 right-3 p-1.5 rounded-full bg-white hover:bg-[#F1F0EC] text-[#1C1C1A] shadow-sm z-10 transition-colors"
@@ -303,12 +303,12 @@ export function BentoShowcase() {
                     <ArrowUpRight className="w-3.5 h-3.5" />
                   </Link>
 
-                  <div className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-1.5 flex items-center justify-center relative">
+                  <div className="w-full h-28 sm:h-36 overflow-hidden bg-white p-1.5 flex items-center justify-center relative">
                     {/* eslint-disable-next-img-element */}
                     <img
                       src={card3.image}
                       alt={card3.title}
-                      className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
+                      className="w-full h-full object-contain object-center group-hover:scale-105 transition-transform duration-500"
                     />
                   </div>
 
@@ -322,7 +322,7 @@ export function BentoShowcase() {
               )}
 
               {/* Card: Bottom-Center Wishlist Mini Carousel */}
-              <div className="rounded-2xl sm:rounded-3xl p-4 bg-[#F1F0EC] border border-[#D4D3CD] shadow-sm flex flex-col justify-between min-h-[190px]">
+              <div className="rounded-2xl sm:rounded-3xl p-4 bg-white border border-[#D4D3CD] shadow-sm flex flex-col justify-between min-h-[190px]">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Heart className="w-3.5 h-3.5 text-[#8b0000] fill-[#8b0000]" />
@@ -368,11 +368,11 @@ export function BentoShowcase() {
                       title={wishlistProducts[0].title}
                     >
                       {/* eslint-disable-next-img-element */}
-                      <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-[#F1F0EC] p-1 flex items-center justify-center">
+                      <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-white p-1 flex items-center justify-center">
                         <img
                           src={wishlistProducts[0].featuredImage || wishlistProducts[0].images?.[0] || "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?q=80&w=600&auto=format&fit=crop"}
                           alt={wishlistProducts[0].title}
-                          className="max-h-full max-w-full w-auto h-auto object-contain group-hover/item:scale-105 transition-transform"
+                          className="w-full h-full object-contain object-center group-hover/item:scale-105 transition-transform"
                         />
                       </div>
                       <span className="text-[10px] font-bold text-[#1C1C1A] line-clamp-1 mt-1 px-0.5 block text-center">
@@ -390,11 +390,11 @@ export function BentoShowcase() {
                         title={item.title}
                       >
                         {/* eslint-disable-next-img-element */}
-                        <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-[#F1F0EC] p-1 flex items-center justify-center">
+                        <div className="w-full h-14 sm:h-16 overflow-hidden rounded-md bg-white p-1 flex items-center justify-center">
                           <img
                             src={item.image}
                             alt={item.title}
-                            className="max-h-full max-w-full w-auto h-auto object-contain group-hover/item:scale-105 transition-transform"
+                            className="w-full h-full object-contain object-center group-hover/item:scale-105 transition-transform"
                           />
                         </div>
                         <span className="text-[10px] font-bold text-[#1C1C1A] line-clamp-1 mt-1 px-0.5 block">
@@ -441,7 +441,7 @@ export function BentoShowcase() {
                   </div>
                 </div>
               ) : cardPicks && cardPicks.isEnabled !== false && ourPicksProduct ? (
-                <div className="bg-[#F1F0EC] hover:bg-[#E6E5DF] rounded-2xl sm:rounded-3xl p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between overflow-hidden min-h-[260px] sm:min-h-[300px] relative group">
+                <div className="bg-white rounded-2xl sm:rounded-3xl p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between overflow-hidden min-h-[260px] sm:min-h-[300px] relative group">
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-1">
@@ -469,12 +469,12 @@ export function BentoShowcase() {
                       </button>
                     </div>
 
-                    <Link href={`/products/${ourPicksProduct.slug}`} className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-2 flex items-center justify-center relative block">
+                    <Link href={`/products/${ourPicksProduct.slug}`} className="w-full aspect-square sm:aspect-4/3 overflow-hidden bg-white p-2 flex items-center justify-center relative block">
                       {/* eslint-disable-next-img-element */}
                       <img
                         src={ourPicksProduct.featuredImage || ourPicksProduct.images?.[0] || ourPicksProduct.image}
                         alt={ourPicksProduct.title || ourPicksProduct.name}
-                        className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-contain object-center group-hover:scale-105 transition-transform duration-500"
                       />
                     </Link>
                   </div>
@@ -521,7 +521,7 @@ export function BentoShowcase() {
                   </div>
                 </div>
               ) : cardBestSeller && cardBestSeller.isEnabled === true && bestSellerProduct ? (
-                <div className="bg-[#F1F0EC] hover:bg-[#E6E5DF] rounded-2xl sm:rounded-3xl p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between overflow-hidden min-h-[260px] sm:min-h-[300px] relative group">
+                <div className="bg-white rounded-2xl sm:rounded-3xl p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between overflow-hidden min-h-[260px] sm:min-h-[300px] relative group">
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-1">
@@ -549,12 +549,12 @@ export function BentoShowcase() {
                       </button>
                     </div>
 
-                    <Link href={`/products/${bestSellerProduct.slug}`} className="w-full h-28 sm:h-36 overflow-hidden rounded-xl bg-white/70 p-2 flex items-center justify-center relative block">
+                    <Link href={`/products/${bestSellerProduct.slug}`} className="w-full aspect-square sm:aspect-4/3 overflow-hidden bg-white p-2 flex items-center justify-center relative block">
                       {/* eslint-disable-next-img-element */}
                       <img
                         src={bestSellerProduct.featuredImage || bestSellerProduct.images?.[0] || bestSellerProduct.image}
                         alt={bestSellerProduct.title || bestSellerProduct.name}
-                        className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-500"
+                        className="w-full h-full object-contain object-center group-hover:scale-105 transition-transform duration-500"
                       />
                     </Link>
                   </div>

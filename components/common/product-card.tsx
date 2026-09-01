@@ -113,7 +113,7 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
       transition={{ duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
       className={`${
         hiddenOnMobile ? "hidden sm:flex" : "flex"
-      } group relative z-0 hover:z-20 bg-white hover:bg-[#F1F0EC] rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] flex-col justify-between overflow-hidden h-full transition-all duration-300`}
+      } group relative z-0 hover:z-20 bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 border border-[#D4D3CD] shadow-sm hover:shadow-xl hover:border-[#4A4944] flex-col justify-between overflow-hidden h-full transition-all duration-300`}
     >
       {/* Top Badge & Action Icons */}
       <div>
@@ -160,14 +160,17 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
         </div>
 
         {/* Product Image Link */}
-        <Link href={`/products/${product.slug}`} className="my-1 overflow-hidden rounded-xl bg-[#f8f7f5]/80 p-2 relative h-32 sm:h-44 w-full flex items-center justify-center">
+        <Link
+          href={`/products/${product.slug}`}
+          className="my-1 overflow-hidden bg-white p-2.5 sm:p-3 relative w-full aspect-square flex items-center justify-center"
+        >
           {/* eslint-disable-next-img-element */}
           <img
             src={product.featuredImage}
             alt={product.title}
             loading="lazy"
             decoding="async"
-            className="max-h-full max-w-full w-auto h-auto object-contain object-center group-hover:scale-105 transition-transform duration-500 rounded-lg"
+            className="w-full h-full object-contain object-center group-hover:scale-105 transition-transform duration-500"
           />
         </Link>
 
@@ -255,7 +258,7 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
       <div className="block sm:hidden w-full bg-white text-[#261816] rounded-2xl p-3 border border-[#D4D3CD] shadow-sm relative overflow-hidden transition-all active:scale-[0.99]">
         <div className="flex items-stretch gap-3">
           {/* Left Column: Image Box + Heart + Compare Pill */}
-          <div className="w-[125px] shrink-0 bg-[#F1F0EC] rounded-xl p-2 flex flex-col justify-between items-center relative border border-[#E5E4DE]">
+          <div className="w-[125px] shrink-0 bg-white rounded-xl p-2 flex flex-col justify-between items-center relative">
             {/* Top-Right Heart Wishlist Button */}
             <button
               onClick={handleToggleWishlist}
@@ -269,13 +272,15 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
             {/* Product Image Link */}
             <Link
               href={`/products/${product.slug}`}
-              className="w-full flex-1 flex items-center justify-center my-1"
+              className="w-full aspect-square flex items-center justify-center p-1.5 relative my-1 overflow-hidden rounded-lg"
             >
               {/* eslint-disable-next-img-element */}
               <img
                 src={product.featuredImage}
                 alt={product.title}
-                className="max-h-[105px] w-auto max-w-full object-contain rounded-lg mix-blend-multiply"
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-contain object-center"
               />
             </Link>
 
