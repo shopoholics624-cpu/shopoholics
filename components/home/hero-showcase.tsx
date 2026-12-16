@@ -103,7 +103,7 @@ export function HeroShowcase() {
       onTouchEnd={handleTouchEnd}
       className={`relative w-full ${
         hasMobileImage ? "aspect-[9/16] lg:aspect-[16/9]" : "aspect-[16/9]"
-      } overflow-hidden bg-[#f4f4f4] select-none group transition-all duration-300`}
+      } overflow-hidden bg-white select-none group transition-all duration-300`}
     >
       <AnimatePresence mode="wait">
         <motion.div

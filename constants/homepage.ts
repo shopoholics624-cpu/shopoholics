@@ -2,6 +2,17 @@ import { HeroSlide, AnnouncementItem, HomepageOffer, HomepageCard } from "@/type
 
 export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
   {
+    id: "hero-sale-coming-soon",
+    title: "Ho.. Ho.. Hold On! The Biggest Sale of the Year is Coming Soon",
+    alt: "Ho.. Ho.. Hold On! The Biggest Sale of the year is Coming Soon - Shop-O-Holics",
+    desktopImage: "/images/hero-sale-horizontal.jpg",
+    mobileImage: "/images/hero-sale-vertical.jpg",
+    redirectType: "shop",
+    redirectValue: "",
+    order: 1,
+    isEnabled: true,
+  },
+  {
     id: "hero-1",
     title: "Upgrade Your Everyday Tech",
     alt: "Upgrade Your Everyday Tech - Original products, top brands",
@@ -9,7 +20,7 @@ export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     mobileImage: "/images/hero-banner-1.jpg",
     redirectType: "shop",
     redirectValue: "",
-    order: 1,
+    order: 2,
     isEnabled: true,
   },
   {
@@ -20,7 +31,7 @@ export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     mobileImage: "/images/hero-banner-2.jpg",
     redirectType: "category",
     redirectValue: "laptops",
-    order: 2,
+    order: 3,
     isEnabled: true,
   },
   {
@@ -31,7 +42,7 @@ export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     mobileImage: "/images/hero-banner-3.jpg",
     redirectType: "category",
     redirectValue: "accessories",
-    order: 3,
+    order: 4,
     isEnabled: true,
   },
   {
@@ -42,7 +53,7 @@ export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
     mobileImage: "/images/hero-banner-4.jpg",
     redirectType: "category",
     redirectValue: "smartphones",
-    order: 4,
+    order: 5,
     isEnabled: true,
   },
 ];
