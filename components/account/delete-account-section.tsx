@@ -2,17 +2,23 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Trash2, Loader2, X, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Trash2, Loader2, X, ShieldAlert, Eye, EyeOff } from "lucide-react";
 
 export function DeleteAccountSection() {
   const router = useRouter();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [understandChecked, setUnderstandChecked] = useState(false);
   const [confirmInput, setConfirmInput] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const canDelete = understandChecked && confirmInput.trim().toUpperCase() === "DELETE" && !isDeleting;
+  const canDelete =
+    understandChecked &&
+    confirmInput.trim().toUpperCase() === "DELETE" &&
+    currentPassword.length > 0 &&
+    !isDeleting;
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,6 +31,7 @@ export function DeleteAccountSection() {
       const res = await fetch("/api/account/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword }),
       });
 
       const data = await res.json();
@@ -79,6 +86,8 @@ export function DeleteAccountSection() {
               setErrorMessage(null);
               setUnderstandChecked(false);
               setConfirmInput("");
+              setCurrentPassword("");
+              setShowPassword(false);
             }}
             className="px-5 py-2.5 rounded-xl border border-red-300 text-red-700 bg-white hover:bg-red-600 hover:text-white text-xs font-extrabold uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-sm"
           >
@@ -142,6 +151,33 @@ export function DeleteAccountSection() {
                   I understand that this action is permanent and my account cannot be recovered.
                 </span>
               </label>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-[#8e706b] mb-1.5">
+                  Current Password *
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    disabled={isDeleting}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Enter your current password"
+                    className="w-full bg-gray-50 border border-[#e3beb8] rounded-xl px-4 py-2.5 pr-10 text-xs text-[#261816] font-semibold focus:outline-none focus:border-red-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 cursor-pointer"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
 
               <div>
                 <label className="block text-xs font-bold uppercase text-[#8e706b] mb-1.5">

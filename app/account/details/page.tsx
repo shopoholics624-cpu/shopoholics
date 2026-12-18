@@ -65,16 +65,10 @@ export default function AccountDetailsPage() {
     // Validation
     const cleanFirstName = firstName.trim();
     const cleanLastName = lastName.trim();
-    const cleanEmail = email.trim().toLowerCase();
     const cleanPhone = phone.trim();
 
     if (!cleanFirstName || !cleanLastName) {
       setErrorMessage("First Name and Last Name are required.");
-      return;
-    }
-
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setErrorMessage("Please enter a valid email address.");
       return;
     }
 
@@ -92,7 +86,6 @@ export default function AccountDetailsPage() {
         body: JSON.stringify({
           firstName: cleanFirstName,
           lastName: cleanLastName,
-          email: cleanEmail,
           phone: cleanPhone,
         }),
       });
@@ -109,7 +102,7 @@ export default function AccountDetailsPage() {
       if (data.customer) {
         setFirstName(data.customer.firstName || cleanFirstName);
         setLastName(data.customer.lastName || cleanLastName);
-        setEmail(data.customer.email || cleanEmail);
+        if (data.customer.email) setEmail(data.customer.email);
         setPhone(data.customer.phone || cleanPhone);
       }
 
@@ -148,7 +141,7 @@ export default function AccountDetailsPage() {
             Account Profile Details
           </h1>
           <p className="text-xs sm:text-sm text-[#5a403c]">
-            Update your personal name, contact information, and email address.
+            Update your personal name and contact phone number.
           </p>
         </div>
 
@@ -210,18 +203,21 @@ export default function AccountDetailsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase text-[#8e706b] mb-1.5">
-                Email Address *
+                Email Address
               </label>
               <div className="relative">
                 <input
                   type="email"
-                  required
+                  readOnly
+                  aria-readonly="true"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-white border border-[#e3beb8] rounded-xl px-4 py-2.5 pl-10 text-xs text-[#261816] focus:outline-none focus:border-[#8b0000]"
+                  className="w-full bg-gray-100 border border-[#e3beb8] rounded-xl px-4 py-2.5 pl-10 text-xs text-[#5a403c] cursor-not-allowed focus:outline-none"
                 />
                 <Mail className="w-4 h-4 text-[#8e706b] absolute left-3.5 top-3" />
               </div>
+              <p className="text-[11px] text-[#8e706b] mt-1">
+                Email changes require verification and are currently read-only.
+              </p>
             </div>
 
             <div>

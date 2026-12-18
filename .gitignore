@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local scratch, diagnostic scripts, and runtime data backups
+/scratch/
+/data/
+diagnose_*

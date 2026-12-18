@@ -1,7 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 
+export const dynamic = "force-dynamic";
+
 const CART_COOKIE_NAME = "shopoholics_cart_session";
+
+function isProductionEnvironment(): boolean {
+  return (
+    process.env.NODE_ENV === "production" ||
+    process.env.VERCEL_ENV === "production" ||
+    process.env.VERCEL_ENV === "preview"
+  );
+}
+
+function disabledInProductionResponse() {
+  return NextResponse.json(
+    { success: false, message: "Not Found" },
+    {
+      status: 404,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      },
+    }
+  );
+}
+
+function methodNotAllowedResponse() {
+  return NextResponse.json(
+    { success: false, message: "Method Not Allowed" },
+    { status: 405 }
+  );
+}
 
 /**
  * Server-side helper to get WooCommerce Environment Variables safely.
@@ -28,10 +57,34 @@ function getWooCommerceCredentials() {
   };
 }
 
+export async function GET() {
+  if (isProductionEnvironment()) return disabledInProductionResponse();
+  return methodNotAllowedResponse();
+}
+
+export async function PUT() {
+  if (isProductionEnvironment()) return disabledInProductionResponse();
+  return methodNotAllowedResponse();
+}
+
+export async function PATCH() {
+  if (isProductionEnvironment()) return disabledInProductionResponse();
+  return methodNotAllowedResponse();
+}
+
+export async function DELETE() {
+  if (isProductionEnvironment()) return disabledInProductionResponse();
+  return methodNotAllowedResponse();
+}
+
 /**
- * POST /api/payment/test - Development Test Payment Handler
+ * POST /api/payment/test - Development Test Payment Handler (disabled in production)
  */
 export async function POST(request: NextRequest) {
+  if (isProductionEnvironment()) {
+    return disabledInProductionResponse();
+  }
+
   try {
     const body = await request.json();
     const { orderId, result } = body;

@@ -26,10 +26,10 @@ export async function GET() {
         },
       }
     );
-  } catch (err: any) {
-    console.error("[API Homepage Offers GET] Error:", err);
+  } catch (err) {
+    console.error("[API Homepage Offers GET] Error:", err instanceof Error ? err.message : "Unexpected error");
     return NextResponse.json(
-      { success: false, error: err.message || "Failed to fetch offers" },
+      { success: false, error: "Failed to fetch offers." },
       { status: 500 }
     );
   }

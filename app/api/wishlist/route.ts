@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getWooProductById } from "@/lib/woocommerce";
+import crypto from "crypto";
+import { getWooProductById, parseStrictNumericId } from "@/lib/woocommerce";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 import {
   readWishlistFromFile,
@@ -10,12 +11,34 @@ import {
 import { Product } from "@/types/product";
 
 const WISHLIST_SESSION_COOKIE_NAME = "shopoholics_wishlist_session";
+const GUEST_WISHLIST_SESSION_REGEX =
+  /^wishlist_sess_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,16}_[a-z0-9]{1,12})$/i;
+
+function isValidGuestWishlistSessionId(value: string): boolean {
+  return typeof value === "string" && value.length <= 80 && GUEST_WISHLIST_SESSION_REGEX.test(value);
+}
+
+function buildInvalidGuestWishlistResponse() {
+  const response = NextResponse.json(
+    { success: false, message: "Invalid guest session cookie.", wishlistIds: [], items: [] },
+    { status: 400 }
+  );
+  response.cookies.set(WISHLIST_SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}
 
 interface ResolvedWishlistContext {
   wishlistKey: string;
   customerId: number | null;
   guestSessionId: string;
   isNewGuestSession: boolean;
+  invalidGuestCookie: boolean;
 }
 
 /**
@@ -41,24 +64,39 @@ async function resolveWishlistContext(): Promise<ResolvedWishlistContext> {
       customerId: custId,
       guestSessionId: "",
       isNewGuestSession: false,
+      invalidGuestCookie: false,
     };
   }
 
   // Guest Wishlist Session
   const existingGuestSession = cookieStore.get(WISHLIST_SESSION_COOKIE_NAME)?.value;
-  let guestSessionId = existingGuestSession || "";
-  let isNewGuestSession = false;
+  if (existingGuestSession !== undefined && existingGuestSession !== "") {
+    if (!isValidGuestWishlistSessionId(existingGuestSession)) {
+      return {
+        wishlistKey: "",
+        customerId: null,
+        guestSessionId: "",
+        isNewGuestSession: false,
+        invalidGuestCookie: true,
+      };
+    }
 
-  if (!guestSessionId) {
-    guestSessionId = `wishlist_sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    isNewGuestSession = true;
+    return {
+      wishlistKey: `guest_${existingGuestSession}`,
+      customerId: null,
+      guestSessionId: existingGuestSession,
+      isNewGuestSession: false,
+      invalidGuestCookie: false,
+    };
   }
 
+  const guestSessionId = `wishlist_sess_${crypto.randomUUID()}`;
   return {
     wishlistKey: `guest_${guestSessionId}`,
     customerId: null,
     guestSessionId,
-    isNewGuestSession,
+    isNewGuestSession: true,
+    invalidGuestCookie: false,
   };
 }
 
@@ -70,7 +108,9 @@ async function resolveWishlistContext(): Promise<ResolvedWishlistContext> {
 async function fetchAuthoritativeWishlistProducts(
   ids: string[]
 ): Promise<{ products: Product[]; validIds: string[] }> {
-  const uniqueIds = Array.from(new Set(ids.map((id) => String(id)).filter(Boolean)));
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => parseStrictNumericId(id)).filter((id): id is string => id !== null))
+  );
   if (uniqueIds.length === 0) return { products: [], validIds: [] };
 
   const results = await Promise.all(
@@ -96,7 +136,9 @@ async function fetchAuthoritativeWishlistProducts(
 export async function GET() {
   try {
     const context = await resolveWishlistContext();
-    const cookieStore = await cookies();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestWishlistResponse();
+    }
 
     // Read persistent product IDs directly from disk for the resolved context
     const storedIds = await readWishlistFromFile(context.wishlistKey);
@@ -116,7 +158,7 @@ export async function GET() {
     });
 
     if (context.isNewGuestSession && context.guestSessionId) {
-      cookieStore.set(WISHLIST_SESSION_COOKIE_NAME, context.guestSessionId, {
+      response.cookies.set(WISHLIST_SESSION_COOKIE_NAME, context.guestSessionId, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -141,6 +183,9 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const context = await resolveWishlistContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestWishlistResponse();
+    }
     const body = await request.json();
     const { action = "toggle", productId, guestIds } = body;
 
@@ -153,11 +198,36 @@ export async function POST(request: NextRequest) {
 
     let currentIds = await readWishlistFromFile(context.wishlistKey);
 
-    if (action === "merge" && Array.isArray(guestIds)) {
-      const merged = Array.from(new Set([...currentIds, ...guestIds.map((id) => String(id))]));
-      currentIds = merged;
-    } else if (productId) {
-      const pId = String(productId);
+    if (action === "merge") {
+      if (guestIds !== undefined) {
+        if (!Array.isArray(guestIds)) {
+          return NextResponse.json(
+            { success: false, message: "Invalid wishlist merge payload." },
+            { status: 400 }
+          );
+        }
+        const safeGuestIds: string[] = [];
+        for (const rawId of guestIds) {
+          const safeId = parseStrictNumericId(rawId);
+          if (!safeId) {
+            return NextResponse.json(
+              { success: false, message: "Invalid product ID in wishlist. Must be a positive integer." },
+              { status: 400 }
+            );
+          }
+          safeGuestIds.push(safeId);
+        }
+        const merged = Array.from(new Set([...currentIds, ...safeGuestIds]));
+        currentIds = merged;
+      }
+    } else if (action !== "clear") {
+      const pId = parseStrictNumericId(productId);
+      if (!pId) {
+        return NextResponse.json(
+          { success: false, message: "Invalid product ID. Must be a positive integer." },
+          { status: 400 }
+        );
+      }
       if (action === "add") {
         if (!currentIds.includes(pId)) currentIds.push(pId);
       } else if (action === "remove") {
@@ -202,6 +272,9 @@ export async function POST(request: NextRequest) {
 export async function DELETE() {
   try {
     const context = await resolveWishlistContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestWishlistResponse();
+    }
     await deleteWishlistFile(context.wishlistKey);
 
     return NextResponse.json({

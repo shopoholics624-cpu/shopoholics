@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getWooProductById, getWooProductVariations, getWooVariationById } from "@/lib/woocommerce";
+import crypto from "crypto";
+import { z } from "zod";
+import {
+  getWooProductById,
+  getWooProductVariations,
+  getWooVariationById,
+  parseStrictNumericId,
+} from "@/lib/woocommerce";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 import { readCartFromFile, writeCartToFile } from "@/lib/cart-store";
 import { CartItem } from "@/types/cart";
@@ -11,13 +18,90 @@ import { evaluateCartDiscount } from "@/lib/discount-utils";
 import { getCustomerOfferUsage, getCustomerTotalOrderCount } from "@/lib/offer-usage-store";
 import { normalizeWordPressImageUrl } from "@/lib/utils";
 
+const MIN_CART_QUANTITY = 1;
+const MAX_CART_QUANTITY = 50;
+const PROTECTION_PLAN_COST = 990;
+
+const strictNumericIdSchema = z.union([
+  z.string().trim().regex(/^[1-9]\d*$/, "Product/variation ID must be a positive integer"),
+  z.number().int().positive("Product/variation ID must be a positive integer"),
+]);
+
+const CartPostBodySchema = z
+  .object({
+    productId: strictNumericIdSchema.optional(),
+    variationId: strictNumericIdSchema.nullable().optional(),
+    product: z.object({ id: strictNumericIdSchema.optional() }).optional(),
+    selectedVariant: z
+      .object({
+        wooVariationId: strictNumericIdSchema.nullable().optional(),
+      })
+      .optional(),
+    quantity: z
+      .number()
+      .int("Quantity must be a whole number.")
+      .min(MIN_CART_QUANTITY, `Quantity must be at least ${MIN_CART_QUANTITY}.`)
+      .max(MAX_CART_QUANTITY, `Quantity must not exceed ${MAX_CART_QUANTITY}.`)
+      .optional()
+      .default(1),
+    selectedAttributes: z.record(z.string().max(64), z.string().max(120)).optional(),
+    isCardAdd: z.boolean().optional(),
+  })
+  .refine(
+    (data) =>
+      parseStrictNumericId(data.productId ?? data.product?.id) !== null,
+    { message: "A valid positive numeric product ID is required.", path: ["productId"] }
+  );
+
+const CartPutBodySchema = z
+  .object({
+    itemId: z.string().trim().min(1, "Missing item ID").max(120),
+    quantity: z
+      .number()
+      .int("Quantity must be a whole number.")
+      .min(MIN_CART_QUANTITY, `Quantity must be at least ${MIN_CART_QUANTITY}.`)
+      .max(MAX_CART_QUANTITY, `Quantity must not exceed ${MAX_CART_QUANTITY}.`)
+      .optional(),
+    hasProtectionPlan: z.boolean().optional(),
+  })
+  .refine((data) => data.quantity !== undefined || data.hasProtectionPlan !== undefined, {
+    message: "Either quantity or hasProtectionPlan must be provided.",
+  });
+
 const GUEST_SESSION_COOKIE_NAME = "shopoholics_cart_session";
+const GUEST_CART_SESSION_REGEX =
+  /^cart_sess_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,16}_[a-z0-9]{1,12})$/i;
+
+function isValidGuestCartSessionId(value: string): boolean {
+  return typeof value === "string" && value.length <= 80 && GUEST_CART_SESSION_REGEX.test(value);
+}
+
+function buildInvalidGuestCartResponse() {
+  const response = NextResponse.json(
+    {
+      success: false,
+      message: "Invalid guest session cookie.",
+      items: [],
+      totals: { subtotal: 0, discountTotal: 0, shippingTotal: 0, taxTotal: 0, total: 0, totalQuantity: 0 },
+    },
+    { status: 400 }
+  );
+  response.cookies.set(GUEST_SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}
 
 interface ResolvedCartContext {
   cartKey: string;
   customerId: number | null;
   guestSessionId: string;
   isNewGuestSession: boolean;
+  invalidGuestCookie: boolean;
 }
 
 /**
@@ -34,24 +118,39 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
       customerId: custId,
       guestSessionId: "",
       isNewGuestSession: false,
+      invalidGuestCookie: false,
     };
   }
 
   // Guest Cart Session
   const existingGuestSession = cookieStore.get(GUEST_SESSION_COOKIE_NAME)?.value;
-  let guestSessionId = existingGuestSession || "";
-  let isNewGuestSession = false;
+  if (existingGuestSession !== undefined && existingGuestSession !== "") {
+    if (!isValidGuestCartSessionId(existingGuestSession)) {
+      return {
+        cartKey: "",
+        customerId: null,
+        guestSessionId: "",
+        isNewGuestSession: false,
+        invalidGuestCookie: true,
+      };
+    }
 
-  if (!guestSessionId) {
-    guestSessionId = `cart_sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    isNewGuestSession = true;
+    return {
+      cartKey: `guest_${existingGuestSession}`,
+      customerId: null,
+      guestSessionId: existingGuestSession,
+      isNewGuestSession: false,
+      invalidGuestCookie: false,
+    };
   }
 
+  const guestSessionId = `cart_sess_${crypto.randomUUID()}`;
   return {
     cartKey: `guest_${guestSessionId}`,
     customerId: null,
     guestSessionId,
-    isNewGuestSession,
+    isNewGuestSession: true,
+    invalidGuestCookie: false,
   };
 }
 
@@ -122,9 +221,10 @@ async function calculateWooCartTotals(items: CartItem[], customerId?: number | n
  * Revalidates stored cart items against live WooCommerce product & variation price and stock status.
  */
 async function normalizeCartItem(rawItem: any): Promise<CartItem> {
-  const rawProductId = String(rawItem.productId || rawItem.product?.id || rawItem.id || "").replace(/\D/g, "");
+  const rawProductId = parseStrictNumericId(rawItem.productId || rawItem.product?.id) || "";
   const rawVarId = rawItem.variationId || rawItem.selectedVariant?.wooVariationId || null;
-  const quantity = Math.max(1, parseInt(String(rawItem.quantity || 1), 10));
+  const parsedQty = Math.trunc(Number(rawItem.quantity) || MIN_CART_QUANTITY);
+  const quantity = Math.min(MAX_CART_QUANTITY, Math.max(MIN_CART_QUANTITY, parsedQty));
 
   // Complimentary free gift item handling
   if (rawItem.isFreeGift) {
@@ -253,7 +353,7 @@ async function normalizeCartItem(rawItem: any): Promise<CartItem> {
       selectedVariant: fallbackVariant,
       quantity,
       hasProtectionPlan: Boolean(rawItem.hasProtectionPlan),
-      protectionPlanCost: rawItem.protectionPlanCost || 990,
+      protectionPlanCost: PROTECTION_PLAN_COST,
       selectedAttributes: rawItem.selectedAttributes || {},
       inStock: false,
       unavailable: true,
@@ -338,7 +438,7 @@ async function normalizeCartItem(rawItem: any): Promise<CartItem> {
     selectedVariant,
     quantity,
     hasProtectionPlan: Boolean(rawItem.hasProtectionPlan),
-    protectionPlanCost: rawItem.protectionPlanCost || 990,
+    protectionPlanCost: PROTECTION_PLAN_COST,
     selectedAttributes: selectedVariant.attributes,
     inStock: liveStockStatus,
     unavailable: !liveStockStatus,
@@ -351,7 +451,9 @@ async function normalizeCartItem(rawItem: any): Promise<CartItem> {
 export async function GET() {
   try {
     const context = await resolveCartContext();
-    const cookieStore = await cookies();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCartResponse();
+    }
 
     // Read persistent cart from Firestore
     const storedItems = await readCartFromFile(context.cartKey);
@@ -373,7 +475,7 @@ export async function GET() {
     });
 
     if (context.isNewGuestSession && context.guestSessionId) {
-      cookieStore.set(GUEST_SESSION_COOKIE_NAME, context.guestSessionId, {
+      response.cookies.set(GUEST_SESSION_COOKIE_NAME, context.guestSessionId, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -403,6 +505,9 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const context = await resolveCartContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCartResponse();
+    }
     if (!context.customerId) {
       return NextResponse.json(
         { success: false, requireAuth: true, message: "Authentication required to add items to your shopping bag." },
@@ -410,22 +515,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
-    let { product, selectedVariant, quantity = 1, productId, variationId, selectedAttributes, isCardAdd } = body;
+    const body = await request.json().catch(() => null);
+    const parsedBody = CartPostBodySchema.safeParse(body);
+    if (!parsedBody.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: parsedBody.error.issues[0]?.message || "Invalid cart payload.",
+        },
+        { status: 400 }
+      );
+    }
 
-    const pId = String(productId || product?.id || "").replace(/\D/g, "");
+    const { quantity, selectedAttributes, isCardAdd } = parsedBody.data;
+    const pId = parseStrictNumericId(parsedBody.data.productId ?? parsedBody.data.product?.id);
+    if (!pId) {
+      return NextResponse.json(
+        { success: false, message: "Invalid product ID. Must be a positive integer." },
+        { status: 400 }
+      );
+    }
+
+    const rawVariationInput =
+      parsedBody.data.variationId ?? parsedBody.data.selectedVariant?.wooVariationId ?? null;
+    const safeRequestedVarId =
+      rawVariationInput !== null && rawVariationInput !== undefined
+        ? parseStrictNumericId(rawVariationInput)
+        : null;
+    if (
+      rawVariationInput !== null &&
+      rawVariationInput !== undefined &&
+      !safeRequestedVarId
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid variation ID. Must be a positive integer." },
+        { status: 400 }
+      );
+    }
 
     // [SHOP-O-HOLICS CART DEBUG]
     console.log("[SHOP-O-HOLICS CART DEBUG]", {
       productId: pId,
-      variationId: variationId || selectedVariant?.wooVariationId || null,
-      selectedAttributes: selectedAttributes || selectedVariant?.attributes || {},
+      variationId: safeRequestedVarId,
+      selectedAttributes: selectedAttributes || {},
       isCardAdd,
     });
-
-    if (!pId) {
-      return NextResponse.json({ success: false, message: "Missing product or product ID payload." }, { status: 400 });
-    }
 
     // 1. Fetch Authoritative WooCommerce Product
     let wooProduct: Product | null = null;
@@ -448,7 +582,7 @@ export async function POST(request: NextRequest) {
     }
 
     const isVariableProduct = wooProduct.type === "variable" || wooProduct.hasVariations;
-    let resolvedVariationId: number | null = variationId ? Number(variationId) : (selectedVariant?.wooVariationId || null);
+    let resolvedVariationId: number | null = safeRequestedVarId ? Number(safeRequestedVarId) : null;
 
     // 2. Resolve Variation for Variable Product
     let targetVariant: ProductVariant | null = null;
@@ -592,7 +726,17 @@ export async function POST(request: NextRequest) {
 
     let updatedItems = [...currentCartItems];
     if (existingIndex > -1) {
-      updatedItems[existingIndex].quantity += quantity;
+      const nextQuantity = Number(updatedItems[existingIndex].quantity || 0) + quantity;
+      if (nextQuantity > MAX_CART_QUANTITY) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Quantity cannot exceed ${MAX_CART_QUANTITY} units per item.`,
+          },
+          { status: 400 }
+        );
+      }
+      updatedItems[existingIndex].quantity = nextQuantity;
     } else {
       updatedItems.push({
         id: compositeItemId,
@@ -602,7 +746,7 @@ export async function POST(request: NextRequest) {
         selectedVariant: targetVariant,
         quantity,
         hasProtectionPlan: false,
-        protectionPlanCost: 990,
+        protectionPlanCost: PROTECTION_PLAN_COST,
         sku: targetVariant.sku || targetVariant.id,
         selectedAttributes: targetVariant.attributes || {},
       });
@@ -651,6 +795,9 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const context = await resolveCartContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCartResponse();
+    }
     if (!context.customerId && !context.guestSessionId) {
       return NextResponse.json(
         { success: false, requireAuth: true, message: "Authentication required to modify shopping bag." },
@@ -658,12 +805,19 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
-    const { itemId, quantity, hasProtectionPlan } = body;
-
-    if (!itemId) {
-      return NextResponse.json({ success: false, message: "Missing item ID" }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const parsedPut = CartPutBodySchema.safeParse(body);
+    if (!parsedPut.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: parsedPut.error.issues[0]?.message || "Invalid cart update payload.",
+        },
+        { status: 400 }
+      );
     }
+
+    const { itemId, quantity, hasProtectionPlan } = parsedPut.data;
 
     const currentCartItems = await readCartFromFile(context.cartKey);
     const targetIndex = currentCartItems.findIndex((i: any) => i.id === itemId);
@@ -674,16 +828,13 @@ export async function PUT(request: NextRequest) {
 
     let updatedItems = [...currentCartItems];
 
-    if (typeof quantity === "number") {
-      if (quantity <= 0) {
-        updatedItems = updatedItems.filter((i: any) => i.id !== itemId);
-      } else {
-        updatedItems[targetIndex].quantity = quantity;
-      }
+    if (quantity !== undefined) {
+      updatedItems[targetIndex].quantity = quantity;
     }
 
-    if (typeof hasProtectionPlan === "boolean" && updatedItems[targetIndex]) {
+    if (hasProtectionPlan !== undefined && updatedItems[targetIndex]) {
       updatedItems[targetIndex].hasProtectionPlan = hasProtectionPlan;
+      updatedItems[targetIndex].protectionPlanCost = PROTECTION_PLAN_COST;
     }
 
     const normalizedItems = await Promise.all(
@@ -717,6 +868,9 @@ export async function PUT(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const context = await resolveCartContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCartResponse();
+    }
     if (!context.customerId && !context.guestSessionId) {
       return NextResponse.json(
         { success: false, requireAuth: true, message: "Authentication required to modify shopping bag." },

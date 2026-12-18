@@ -1,7 +1,5 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { DemoLink as Link } from "@/components/demo/demo-link";
 import {
   User,
@@ -10,13 +8,17 @@ import {
   LogOut,
   ShieldCheck,
   ChevronRight,
-  Loader2,
-  AlertCircle,
-  Clock,
-  CheckCircle2,
 } from "lucide-react";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthenticatedCustomerSession,
+  revokeSessionToken,
+  verifyIsAdministrator,
+} from "@/lib/auth";
 import { formatPrice } from "@/lib/utils";
 import { DeleteAccountSection } from "@/components/account/delete-account-section";
+
+export const dynamic = "force-dynamic";
 
 interface CustomerProfile {
   id: number;
@@ -24,95 +26,101 @@ interface CustomerProfile {
   firstName: string;
   lastName: string;
   displayName: string;
-  phone?: string;
-  billing?: any;
-  shipping?: any;
 }
 
-export default function AccountDashboardPage() {
-  const router = useRouter();
-  const [customer, setCustomer] = useState<CustomerProfile | null>(null);
-  const [recentOrders, setRecentOrders] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface RecentOrderSummary {
+  id: string;
+  number: string;
+  status: string;
+  dateCreated: string;
+  total: number;
+}
 
-  useEffect(() => {
-    let isMounted = true;
+function getWooCredentials() {
+  const url = process.env.WOOCOMMERCE_URL;
+  const key = process.env.WOOCOMMERCE_CONSUMER_KEY;
+  const secret = process.env.WOOCOMMERCE_CONSUMER_SECRET;
 
-    async function loadAccountData() {
-      try {
-        // 1. Fetch authenticated customer identity
-        const meRes = await fetch("/api/auth/me?full=true", { cache: "no-store" });
-        if (!meRes.ok) {
-          if (isMounted) router.push("/login");
-          return;
-        }
+  if (!url || !key || !secret) return null;
+  return {
+    baseUrl: url.replace(/\/+$/, ""),
+    authHeader: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`,
+  };
+}
 
-        const meData = await meRes.json();
-        if (!meData.success || !meData.customer) {
-          if (isMounted) router.push("/login");
-          return;
-        }
+async function fetchRecentCustomerOrders(customerId: number): Promise<RecentOrderSummary[]> {
+  const credentials = getWooCredentials();
+  if (!credentials) return [];
 
-        if (isMounted) setCustomer(meData.customer);
-
-        // 2. Fetch customer's WooCommerce orders
-        const ordersRes = await fetch("/api/account/orders");
-        if (ordersRes.ok) {
-          const ordersData = await ordersRes.json();
-          if (isMounted && ordersData.success && Array.isArray(ordersData.orders)) {
-            setRecentOrders(ordersData.orders.slice(0, 3));
-          }
-        }
-      } catch (err) {
-        if (isMounted) setError("Failed to load customer account information.");
-      } finally {
-        if (isMounted) setIsLoading(false);
+  try {
+    const res = await fetch(
+      `${credentials.baseUrl}/wp-json/wc/v3/orders?customer=${customerId}&per_page=3`,
+      {
+        headers: { Authorization: credentials.authHeader },
+        cache: "no-store",
       }
-    }
+    );
 
-    loadAccountData();
+    if (!res.ok) return [];
+    const orders = await res.json();
+    if (!Array.isArray(orders)) return [];
 
-    return () => {
-      isMounted = false;
-    };
-  }, [router]);
+    return orders.slice(0, 3).map((o: any) => ({
+      id: String(o.id),
+      number: o.number || String(o.id),
+      status: o.status || "pending",
+      dateCreated: o.date_created || new Date().toISOString(),
+      total: parseFloat(o.total || "0"),
+    }));
+  } catch {
+    return [];
+  }
+}
 
-  const handleLogout = async () => {
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      router.push("/login");
-      router.refresh();
-    } catch (err) {
-      console.error("Logout error:", err);
-    }
+async function handleLogoutAction() {
+  "use server";
+  const cookieStore = await cookies();
+  const currentToken = cookieStore.get(AUTH_COOKIE_NAME)?.value;
+
+  if (currentToken) {
+    await revokeSessionToken(currentToken);
+  }
+
+  cookieStore.set(AUTH_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+
+  redirect("/login");
+}
+
+export default async function AccountDashboardPage() {
+  // 1. Server-side authenticated customer session check
+  const session = await getAuthenticatedCustomerSession();
+  if (!session || !session.customerId) {
+    redirect("/login");
+  }
+
+  const customer: CustomerProfile = {
+    id: session.customerId,
+    email: session.email,
+    firstName: session.firstName || "Valued Customer",
+    lastName: session.lastName || "",
+    displayName:
+      session.displayName ||
+      `${session.firstName || ""} ${session.lastName || ""}`.trim() ||
+      session.firstName ||
+      "Valued Customer",
   };
 
-  if (isLoading) {
-    return (
-      <div className="py-16 bg-white min-h-[60vh] flex flex-col items-center justify-center space-y-4">
-        <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin" />
-        <p className="text-xs font-bold text-[#8e706b] uppercase tracking-wider">
-          Loading Customer Dashboard...
-        </p>
-      </div>
-    );
-  }
-
-  if (error || !customer) {
-    return (
-      <div className="py-16 bg-white min-h-[60vh] flex flex-col items-center justify-center space-y-4 text-center px-4">
-        <AlertCircle className="w-10 h-10 text-red-600" />
-        <p className="text-sm font-semibold text-[#261816]">{error || "Unable to access customer account."}</p>
-        <Link
-          href="/login"
-          className="px-6 py-2.5 bg-[#8b0000] text-white rounded-xl text-xs font-bold uppercase tracking-wider"
-        >
-          Sign In Again
-        </Link>
-      </div>
-    );
-  }
+  // 2. Trusted server-side WooCommerce administrator verification & recent orders fetch in parallel
+  const [isAdmin, recentOrders] = await Promise.all([
+    verifyIsAdministrator(session.customerId),
+    fetchRecentCustomerOrders(session.customerId),
+  ]);
 
   return (
     <div className="py-8 sm:py-12 bg-white min-h-screen">
@@ -136,36 +144,40 @@ export default function AccountDashboardPage() {
             </div>
           </div>
 
-          <button
-            onClick={handleLogout}
-            className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-red-600/30 text-white text-xs font-extrabold uppercase tracking-wider border border-white/20 transition-all flex items-center gap-2 relative z-10 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" /> Sign Out
-          </button>
+          <form action={handleLogoutAction} className="relative z-10">
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-red-600/30 text-white text-xs font-extrabold uppercase tracking-wider border border-white/20 transition-all flex items-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" /> Sign Out
+            </button>
+          </form>
         </div>
 
-        {/* Admin Quick Action Banner */}
-        <div className="bg-gradient-to-r from-[#8b0000] to-[#590000] rounded-2xl p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
-              Admin Quick Access
-            </span>
-            <h3 className="text-base font-extrabold text-white mt-1">
-              Storefront & Homepage Management
-            </h3>
-            <p className="text-xs text-white/80 mt-0.5">
-              Manage Hero Banners, Top Announcement Ticker, and Promotional Deals in real time.
-            </p>
+        {/* Admin Quick Action Banner — rendered strictly for server-verified administrators */}
+        {isAdmin && (
+          <div className="bg-gradient-to-r from-[#8b0000] to-[#590000] rounded-2xl p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">
+                Admin Quick Access
+              </span>
+              <h3 className="text-base font-extrabold text-white mt-1">
+                Storefront & Homepage Management
+              </h3>
+              <p className="text-xs text-white/80 mt-0.5">
+                Manage Hero Banners, Top Announcement Ticker, and Promotional Deals in real time.
+              </p>
+            </div>
+
+            <Link
+              href="/admin/homepage"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-[#8b0000] hover:bg-[#fff0ee] font-black text-xs shadow-md transition-all shrink-0 self-start sm:self-auto"
+            >
+              <span>Open Admin Panel</span>
+              <ChevronRight className="w-4 h-4" />
+            </Link>
           </div>
-
-          <Link
-            href="/admin/homepage"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-[#8b0000] hover:bg-[#fff0ee] font-black text-xs shadow-md transition-all shrink-0 self-start sm:self-auto"
-          >
-            <span>Open Admin Panel</span>
-            <ChevronRight className="w-4 h-4" />
-          </Link>
-        </div>
+        )}
 
         {/* Quick Navigation Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

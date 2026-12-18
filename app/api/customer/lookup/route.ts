@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate",
+};
+
 function getWooCredentials() {
   const url = process.env.WOOCOMMERCE_URL;
   const key = process.env.WOOCOMMERCE_CONSUMER_KEY;
@@ -64,181 +70,134 @@ function parseCustomerRecord(c: any): ExtractedCustomerDetails {
   };
 }
 
-function parseOrderRecord(order: any): ExtractedCustomerDetails {
-  const billing = order.billing || {};
-  const shipping = order.shipping || {};
-
-  const firstName =
-    billing.first_name || shipping.first_name || "";
-  const lastName =
-    billing.last_name || shipping.last_name || "";
-  const email = billing.email || "";
-  const phone = billing.phone || "";
-  const company = billing.company || shipping.company || "";
-  const address1 =
-    shipping.address_1 || billing.address_1 || "";
-  const address2 =
-    shipping.address_2 || billing.address_2 || "";
-  const city = shipping.city || billing.city || "";
-  const state = shipping.state || billing.state || "";
-  const postcode = shipping.postcode || billing.postcode || "";
-  const country = shipping.country || billing.country || "India";
-
-  return {
-    firstName,
-    lastName,
-    fullName: `${firstName} ${lastName}`.trim() || "",
-    email,
-    phone,
-    company,
-    address1,
-    address2,
-    city,
-    state,
-    postcode,
-    country,
-  };
-}
-
 /**
- * GET /api/customer/lookup - Fetch customer details from database/WooCommerce for pre-filling forms
- * Supports:
- * 1. Logged in customer session: GET /api/customer/lookup
- * 2. Search query by phone/email/name: GET /api/customer/lookup?query=9876543210
+ * GET /api/customer/lookup - Fetch ONLY the authenticated customer's own profile details.
  */
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const query = searchParams.get("query")?.trim() || "";
-
-    const credentials = getWooCredentials();
     const session = await getAuthenticatedCustomerSession();
-
-    // 1. If user is logged in and no query or query matches their session: fetch their full customer record
-    if (session && session.customerId && (!query || query.toLowerCase() === session.email.toLowerCase())) {
-      if (credentials) {
-        const res = await fetch(
-          `${credentials.baseUrl}/wp-json/wc/v3/customers/${session.customerId}`,
-          {
-            headers: { Authorization: credentials.authHeader },
-            cache: "no-store",
-          }
-        );
-
-        if (res.ok) {
-          const customerData = await res.json();
-          const parsed = parseCustomerRecord(customerData);
-          return NextResponse.json({
-            success: true,
-            source: "session_profile",
-            customer: parsed,
-          });
-        }
-      }
-
-      // Fallback from session payload
-      return NextResponse.json({
-        success: true,
-        source: "session_fallback",
-        customer: {
-          firstName: session.firstName || "",
-          lastName: session.lastName || "",
-          fullName: `${session.firstName || ""} ${session.lastName || ""}`.trim(),
-          email: session.email,
-          phone: "",
-          company: "",
-          address1: "",
-          address2: "",
-          city: "",
-          state: "",
-          postcode: "",
-          country: "India",
+    if (!session || !session.customerId) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Authentication required to access customer details.",
         },
-      });
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
     }
 
-    // 2. Query lookup by Email or Mobile or Name in Admin WooCommerce Database
-    if (query && credentials) {
-      const cleanPhone = query.replace(/\D/g, "");
+    const authenticatedId = Number(session.customerId);
+    if (!Number.isInteger(authenticatedId) || authenticatedId <= 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Authentication required to access customer details.",
+        },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
 
-      // A. Try email lookup in WooCommerce Customers
-      if (query.includes("@")) {
-        const custRes = await fetch(
-          `${credentials.baseUrl}/wp-json/wc/v3/customers?email=${encodeURIComponent(query)}`,
+    const { searchParams } = new URL(request.url);
+    const requestedId =
+      searchParams.get("customerId")?.trim() ||
+      searchParams.get("id")?.trim() ||
+      "";
+    const query =
+      searchParams.get("query")?.trim() ||
+      searchParams.get("email")?.trim() ||
+      "";
+
+    // Block any attempt to target another customer ID via query parameters
+    if (requestedId && requestedId !== String(authenticatedId)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Forbidden: You are only authorized to access your own customer profile.",
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const credentials = getWooCredentials();
+    let customerDetails: ExtractedCustomerDetails | null = null;
+    let source = "session_fallback";
+
+    if (credentials) {
+      const res = await fetch(
+        `${credentials.baseUrl}/wp-json/wc/v3/customers/${authenticatedId}`,
+        {
+          headers: { Authorization: credentials.authHeader },
+          cache: "no-store",
+        }
+      );
+
+      if (res.ok) {
+        const customerData = await res.json();
+        if (Number(customerData?.id) !== authenticatedId) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Forbidden: Customer record mismatch.",
+            },
+            { status: 403, headers: NO_STORE_HEADERS }
+          );
+        }
+        customerDetails = parseCustomerRecord(customerData);
+        source = "session_profile";
+      }
+    }
+
+    if (!customerDetails) {
+      customerDetails = {
+        firstName: session.firstName || "",
+        lastName: session.lastName || "",
+        fullName: `${session.firstName || ""} ${session.lastName || ""}`.trim(),
+        email: session.email,
+        phone: "",
+        company: "",
+        address1: "",
+        address2: "",
+        city: "",
+        state: "",
+        postcode: "",
+        country: "India",
+      };
+    }
+
+    // Reject query parameters that do not match the authenticated customer's own email or phone
+    if (query) {
+      const normalizedQuery = query.toLowerCase();
+      const ownEmail = (customerDetails.email || session.email || "").trim().toLowerCase();
+      const ownPhoneDigits = (customerDetails.phone || "").replace(/\D/g, "");
+      const queryDigits = query.replace(/\D/g, "");
+
+      const matchesOwnEmail = Boolean(ownEmail && normalizedQuery === ownEmail);
+      const matchesOwnPhone = Boolean(ownPhoneDigits && queryDigits && queryDigits === ownPhoneDigits);
+
+      if (!matchesOwnEmail && !matchesOwnPhone) {
+        return NextResponse.json(
           {
-            headers: { Authorization: credentials.authHeader },
-            cache: "no-store",
-          }
+            success: false,
+            message: "Forbidden: Arbitrary customer lookup is not permitted.",
+          },
+          { status: 403, headers: NO_STORE_HEADERS }
         );
-
-        if (custRes.ok) {
-          const customers = await custRes.json();
-          if (Array.isArray(customers) && customers.length > 0) {
-            const parsed = parseCustomerRecord(customers[0]);
-            return NextResponse.json({
-              success: true,
-              source: "customer_email_match",
-              customer: parsed,
-            });
-          }
-        }
-      }
-
-      // B. Try search query in WooCommerce Customers
-      const searchRes = await fetch(
-        `${credentials.baseUrl}/wp-json/wc/v3/customers?search=${encodeURIComponent(query)}`,
-        {
-          headers: { Authorization: credentials.authHeader },
-          cache: "no-store",
-        }
-      );
-
-      if (searchRes.ok) {
-        const matches = await searchRes.json();
-        if (Array.isArray(matches) && matches.length > 0) {
-          const parsed = parseCustomerRecord(matches[0]);
-          return NextResponse.json({
-            success: true,
-            source: "customer_search_match",
-            customer: parsed,
-          });
-        }
-      }
-
-      // C. Try searching in WooCommerce Orders (to find previous address / phone from past orders)
-      const orderSearchRes = await fetch(
-        `${credentials.baseUrl}/wp-json/wc/v3/orders?search=${encodeURIComponent(cleanPhone || query)}&per_page=1`,
-        {
-          headers: { Authorization: credentials.authHeader },
-          cache: "no-store",
-        }
-      );
-
-      if (orderSearchRes.ok) {
-        const orders = await orderSearchRes.json();
-        if (Array.isArray(orders) && orders.length > 0) {
-          const parsed = parseOrderRecord(orders[0]);
-          return NextResponse.json({
-            success: true,
-            source: "order_history_match",
-            customer: parsed,
-          });
-        }
       }
     }
 
     return NextResponse.json(
       {
-        success: false,
-        message: "No customer details found for this input. Please fill in the details manually.",
+        success: true,
+        source,
+        customer: customerDetails,
       },
-      { status: 404 }
+      { status: 200, headers: NO_STORE_HEADERS }
     );
   } catch (error: any) {
     console.error("[API /api/customer/lookup GET Error]:", error);
     return NextResponse.json(
       { success: false, message: "An error occurred while looking up customer details." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

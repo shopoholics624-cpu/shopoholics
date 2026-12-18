@@ -1,6 +1,38 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { z } from "zod";
 import { AUTH_COOKIE_NAME, getAuthenticatedCustomerSession, encryptSessionPayload } from "@/lib/auth";
+import { getDb } from "@/lib/firebase-admin";
+
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate",
+};
+
+const AddressFieldsSchema = z.object({
+  firstName: z.string().trim().max(80).optional(),
+  lastName: z.string().trim().max(80).optional(),
+  company: z.string().trim().max(120).optional(),
+  address1: z.string().trim().max(250).optional(),
+  address2: z.string().trim().max(250).optional(),
+  city: z.string().trim().max(100).optional(),
+  state: z.string().trim().max(100).optional(),
+  postcode: z.string().trim().max(20).optional(),
+  country: z.string().trim().max(80).optional(),
+  phone: z.string().trim().max(30).optional(),
+});
+
+const ProfileUpdateSchema = z.object({
+  firstName: z.string().trim().min(1, "First name cannot be empty.").max(80).optional(),
+  lastName: z.string().trim().min(1, "Last name cannot be empty.").max(80).optional(),
+  email: z.string().trim().email("Please enter a valid email address.").max(254).optional(),
+  phone: z.string().trim().max(30).optional(),
+  emailVerificationToken: z.string().trim().min(1).max(256).optional(),
+  billing: AddressFieldsSchema.optional(),
+  shipping: AddressFieldsSchema.optional(),
+});
 
 function getWooCredentials() {
   const url = process.env.WOOCOMMERCE_URL;
@@ -14,6 +46,60 @@ function getWooCredentials() {
   };
 }
 
+function isFirestoreConfigured(): boolean {
+  return Boolean(
+    process.env.FIREBASE_PROJECT_ID &&
+      process.env.FIREBASE_CLIENT_EMAIL &&
+      process.env.FIREBASE_PRIVATE_KEY
+  );
+}
+
+/**
+ * Verifies a pending email change against Firestore before updating the customer's account email.
+ * Fails closed whenever verification state is missing, expired, unverified, or mismatched.
+ */
+async function verifyPendingEmailChange(
+  customerId: number,
+  targetEmail: string,
+  verificationToken?: string
+): Promise<boolean> {
+  if (!isFirestoreConfigured()) {
+    return false;
+  }
+
+  try {
+    const db = getDb();
+    const snap = await db.collection("email_change_verifications").doc(`cust_${customerId}`).get();
+    if (!snap.exists) return false;
+
+    const data = snap.data();
+    if (!data) return false;
+    if (Number(data.customerId) !== customerId) return false;
+    if (typeof data.pendingEmail !== "string" || data.pendingEmail.trim().toLowerCase() !== targetEmail) {
+      return false;
+    }
+    if (typeof data.expiresAt !== "number" || Date.now() > data.expiresAt) {
+      return false;
+    }
+
+    if (data.verified === true) {
+      return true;
+    }
+
+    if (verificationToken && typeof data.tokenHash === "string" && data.tokenHash.length === 64) {
+      const providedHash = crypto.createHash("sha256").update(verificationToken).digest("hex");
+      const a = Buffer.from(providedHash, "hex");
+      const b = Buffer.from(data.tokenHash, "hex");
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+
+    return false;
+  } catch (err) {
+    console.error("[Profile API] Email verification lookup error:", err);
+    return false;
+  }
+}
+
 export async function PUT(request: NextRequest) {
   try {
     // 1. Validate Authenticated Customer Session
@@ -21,7 +107,7 @@ export async function PUT(request: NextRequest) {
     if (!session || !session.customerId) {
       return NextResponse.json(
         { success: false, message: "Unauthorized customer session." },
-        { status: 401 }
+        { status: 401, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -29,12 +115,23 @@ export async function PUT(request: NextRequest) {
     if (!credentials) {
       return NextResponse.json(
         { success: false, message: "WooCommerce API credentials are not configured server-side." },
-        { status: 500 }
+        { status: 500, headers: NO_STORE_HEADERS }
       );
     }
 
-    const body = await request.json();
-    const { firstName, lastName, email, phone, billing, shipping } = body;
+    const rawBody = await request.json().catch(() => null);
+    const parsed = ProfileUpdateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: parsed.error.issues[0]?.message || "Invalid profile update payload.",
+        },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const { firstName, lastName, email, phone, emailVerificationToken, billing, shipping } = parsed.data;
 
     // 2. Fetch Existing Customer Record from WooCommerce to Merge Safely
     const currentCustRes = await fetch(
@@ -48,7 +145,7 @@ export async function PUT(request: NextRequest) {
     if (!currentCustRes.ok) {
       return NextResponse.json(
         { success: false, message: "Unable to load customer record from WooCommerce." },
-        { status: currentCustRes.status }
+        { status: currentCustRes.status, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -56,14 +153,17 @@ export async function PUT(request: NextRequest) {
     const currentBilling = currentCustomer.billing || {};
     const currentShipping = currentCustomer.shipping || {};
 
-    // 3. Email Uniqueness Validation
-    let cleanEmail = session.email;
-    if (email && email.trim().toLowerCase() !== session.email.toLowerCase()) {
-      cleanEmail = email.trim().toLowerCase();
+    // 3. Authoritative Email Change Validation & Verification Enforcement
+    const currentEmail = (currentCustomer.email || session.email || "").trim().toLowerCase();
+    let cleanEmail = currentEmail;
+    let isVerifiedEmailChange = false;
+
+    if (email && email.toLowerCase() !== currentEmail) {
+      const requestedEmail = email.toLowerCase();
 
       // Check if another customer is already using this email in WooCommerce
       const checkRes = await fetch(
-        `${credentials.baseUrl}/wp-json/wc/v3/customers?email=${encodeURIComponent(cleanEmail)}`,
+        `${credentials.baseUrl}/wp-json/wc/v3/customers?email=${encodeURIComponent(requestedEmail)}`,
         {
           headers: { Authorization: credentials.authHeader },
           cache: "no-store",
@@ -78,45 +178,66 @@ export async function PUT(request: NextRequest) {
         ) {
           return NextResponse.json(
             { success: false, message: "That email address is already in use." },
-            { status: 409 }
+            { status: 409, headers: NO_STORE_HEADERS }
           );
         }
       }
+
+      // Require server-side email verification before changing the customer's email address
+      const verified = await verifyPendingEmailChange(
+        Number(session.customerId),
+        requestedEmail,
+        emailVerificationToken
+      );
+
+      if (!verified) {
+        return NextResponse.json(
+          {
+            success: false,
+            requireEmailVerification: true,
+            message: "Email verification is required before changing your account email address.",
+          },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      cleanEmail = requestedEmail;
+      isVerifiedEmailChange = true;
     }
 
     // 4. Construct Precise WooCommerce Customer Update Payload
-    const newFirstName = firstName !== undefined ? firstName.trim() : (currentCustomer.first_name || session.firstName);
-    const newLastName = lastName !== undefined ? lastName.trim() : (currentCustomer.last_name || session.lastName);
-    const newPhone = phone !== undefined ? phone.trim() : (currentBilling.phone || "");
+    const newFirstName = firstName !== undefined ? firstName : (currentCustomer.first_name || session.firstName);
+    const newLastName = lastName !== undefined ? lastName : (currentCustomer.last_name || session.lastName);
+    const newPhone = phone !== undefined ? phone : (currentBilling.phone || "");
 
     const updatePayload: any = {
       first_name: newFirstName,
       last_name: newLastName,
       email: cleanEmail,
       billing: {
-        first_name: billing?.firstName ? billing.firstName.trim() : (newFirstName || currentBilling.first_name || ""),
-        last_name: billing?.lastName ? billing.lastName.trim() : (newLastName || currentBilling.last_name || ""),
-        company: billing?.company !== undefined ? billing.company.trim() : (currentBilling.company || ""),
-        address_1: billing?.address1 !== undefined ? billing.address1.trim() : (currentBilling.address_1 || ""),
-        address_2: billing?.address2 !== undefined ? billing.address2.trim() : (currentBilling.address_2 || ""),
-        city: billing?.city !== undefined ? billing.city.trim() : (currentBilling.city || ""),
-        state: billing?.state !== undefined ? billing.state.trim() : (currentBilling.state || ""),
-        postcode: billing?.postcode !== undefined ? billing.postcode.trim() : (currentBilling.postcode || ""),
-        country: billing?.country ? (billing.country === "India" ? "IN" : billing.country.trim()) : (currentBilling.country || "IN"),
+        first_name: billing?.firstName ? billing.firstName : (newFirstName || currentBilling.first_name || ""),
+        last_name: billing?.lastName ? billing.lastName : (newLastName || currentBilling.last_name || ""),
+        company: billing?.company !== undefined ? billing.company : (currentBilling.company || ""),
+        address_1: billing?.address1 !== undefined ? billing.address1 : (currentBilling.address_1 || ""),
+        address_2: billing?.address2 !== undefined ? billing.address2 : (currentBilling.address_2 || ""),
+        city: billing?.city !== undefined ? billing.city : (currentBilling.city || ""),
+        state: billing?.state !== undefined ? billing.state : (currentBilling.state || ""),
+        postcode: billing?.postcode !== undefined ? billing.postcode : (currentBilling.postcode || ""),
+        country: billing?.country ? (billing.country === "India" ? "IN" : billing.country) : (currentBilling.country || "IN"),
         email: cleanEmail,
-        phone: billing?.phone ? billing.phone.trim() : newPhone,
+        phone: billing?.phone ? billing.phone : newPhone,
       },
       shipping: {
-        first_name: shipping?.firstName ? shipping.firstName.trim() : (newFirstName || currentShipping.first_name || ""),
-        last_name: shipping?.lastName ? shipping.lastName.trim() : (newLastName || currentShipping.last_name || ""),
-        company: shipping?.company !== undefined ? shipping.company.trim() : (currentShipping.company || ""),
-        address_1: shipping?.address1 !== undefined ? shipping.address1.trim() : (currentShipping.address_1 || ""),
-        address_2: shipping?.address2 !== undefined ? shipping.address2.trim() : (currentShipping.address_2 || ""),
-        city: shipping?.city !== undefined ? shipping.city.trim() : (currentShipping.city || ""),
-        state: shipping?.state !== undefined ? shipping.state.trim() : (currentShipping.state || ""),
-        postcode: shipping?.postcode !== undefined ? shipping.postcode.trim() : (currentShipping.postcode || ""),
-        country: shipping?.country ? (shipping.country === "India" ? "IN" : shipping.country.trim()) : (currentShipping.country || "IN"),
-        phone: shipping?.phone ? shipping.phone.trim() : newPhone,
+        first_name: shipping?.firstName ? shipping.firstName : (newFirstName || currentShipping.first_name || ""),
+        last_name: shipping?.lastName ? shipping.lastName : (newLastName || currentShipping.last_name || ""),
+        company: shipping?.company !== undefined ? shipping.company : (currentShipping.company || ""),
+        address_1: shipping?.address1 !== undefined ? shipping.address1 : (currentShipping.address_1 || ""),
+        address_2: shipping?.address2 !== undefined ? shipping.address2 : (currentShipping.address_2 || ""),
+        city: shipping?.city !== undefined ? shipping.city : (currentShipping.city || ""),
+        state: shipping?.state !== undefined ? shipping.state : (currentShipping.state || ""),
+        postcode: shipping?.postcode !== undefined ? shipping.postcode : (currentShipping.postcode || ""),
+        country: shipping?.country ? (shipping.country === "India" ? "IN" : shipping.country) : (currentShipping.country || "IN"),
+        phone: shipping?.phone ? shipping.phone : newPhone,
       },
     };
 
@@ -139,8 +260,17 @@ export async function PUT(request: NextRequest) {
       console.error("[WooCommerce Customer PUT Error]:", errData);
       return NextResponse.json(
         { success: false, message: "Unable to save your changes. Please try again." },
-        { status: updateRes.status }
+        { status: updateRes.status, headers: NO_STORE_HEADERS }
       );
+    }
+
+    // Consume email verification record after successful update
+    if (isVerifiedEmailChange && isFirestoreConfigured()) {
+      try {
+        await getDb().collection("email_change_verifications").doc(`cust_${session.customerId}`).delete();
+      } catch {
+        // Non-blocking cleanup
+      }
     }
 
     // 6. Fetch Fresh Customer Record from WooCommerce
@@ -173,25 +303,28 @@ export async function PUT(request: NextRequest) {
       path: "/",
     });
 
-    return NextResponse.json({
-      success: true,
-      message: "Customer account details saved successfully.",
-      customer: {
-        id: freshCustomer.id,
-        email: freshCustomer.email,
-        firstName: freshCustomer.first_name,
-        lastName: freshCustomer.last_name,
-        displayName: `${freshCustomer.first_name || ""} ${freshCustomer.last_name || ""}`.trim() || freshCustomer.username,
-        phone: freshCustomer.billing?.phone || "",
-        billing: freshCustomer.billing || {},
-        shipping: freshCustomer.shipping || {},
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Customer account details saved successfully.",
+        customer: {
+          id: freshCustomer.id,
+          email: freshCustomer.email,
+          firstName: freshCustomer.first_name,
+          lastName: freshCustomer.last_name,
+          displayName: `${freshCustomer.first_name || ""} ${freshCustomer.last_name || ""}`.trim() || freshCustomer.username,
+          phone: freshCustomer.billing?.phone || "",
+          billing: freshCustomer.billing || {},
+          shipping: freshCustomer.shipping || {},
+        },
       },
-    });
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     console.error("[Update Profile API Exception]:", error);
     return NextResponse.json(
       { success: false, message: "Unable to save your changes. Please try again." },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { NextRequest, NextResponse } from "next/server";
-import { getWooProducts, getWooProductBySlug, getWooProductById } from "@/lib/woocommerce";
+import { getWooProducts, getWooProductBySlug, getWooProductById, parseStrictNumericId } from "@/lib/woocommerce";
 import { WooProductQueryParams } from "@/types/woocommerce";
 
 export async function GET(request: NextRequest) {
@@ -11,7 +11,8 @@ export async function GET(request: NextRequest) {
 
     // Sanitize and validate query parameters
     const slugParam = searchParams.get("slug")?.trim();
-    const idParam = searchParams.get("id")?.trim();
+    const hasIdParam = searchParams.has("id");
+    const rawIdParam = searchParams.get("id");
 
     // Direct single product lookup by slug or ID
     if (slugParam) {
@@ -35,8 +36,22 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    if (idParam) {
-      const wooProduct = await getWooProductById(idParam);
+    if (hasIdParam) {
+      const safeIdParam = parseStrictNumericId(rawIdParam);
+      if (!safeIdParam) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Invalid product ID. Must be a positive integer.",
+            products: [],
+            total: 0,
+            totalPages: 0,
+          },
+          { status: 400 }
+        );
+      }
+
+      const wooProduct = await getWooProductById(safeIdParam);
       if (wooProduct) {
         return NextResponse.json(
           {

@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 import { NextRequest, NextResponse } from "next/server";
-import { getWooProductVariations } from "@/lib/woocommerce";
+import { getWooProductVariations, parseStrictNumericId } from "@/lib/woocommerce";
 
 export async function GET(
   request: NextRequest,
@@ -10,13 +10,20 @@ export async function GET(
 ) {
   try {
     const resolvedParams = await params;
-    const productId = resolvedParams.id;
+    const safeProductId = parseStrictNumericId(resolvedParams?.id);
 
-    if (!productId) {
-      return NextResponse.json({ success: false, message: "Missing product ID" }, { status: 400 });
+    if (!safeProductId) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid product ID. Must be a positive integer.",
+          variations: [],
+        },
+        { status: 400 }
+      );
     }
 
-    const variations = await getWooProductVariations(productId);
+    const variations = await getWooProductVariations(safeProductId);
 
     return NextResponse.json(
       {

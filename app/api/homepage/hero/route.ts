@@ -32,10 +32,10 @@ export async function GET() {
         },
       }
     );
-  } catch (err: any) {
-    console.error("[API Homepage Hero GET] Error:", err);
+  } catch (err) {
+    console.error("[API Homepage Hero GET] Error:", err instanceof Error ? err.message : "Unexpected error");
     return NextResponse.json(
-      { success: false, error: err.message || "Failed to fetch hero slides" },
+      { success: false, error: "Failed to fetch hero slides." },
       { status: 500 }
     );
   }

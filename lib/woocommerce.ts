@@ -18,6 +18,19 @@ export function decodeHtmlEntities(str: string): string {
 }
 
 /**
+ * Strictly validates that an external ID is a positive base-10 integer string (/^\d+$/).
+ * Prevents path traversal, query injection, and endpoint manipulation in WooCommerce REST URLs.
+ */
+export function parseStrictNumericId(id: string | number | null | undefined): string | null {
+  if (id === null || id === undefined) return null;
+  const raw = String(id).trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const num = Number(raw);
+  if (!Number.isSafeInteger(num) || num <= 0) return null;
+  return raw;
+}
+
+/**
  * Server-side helper to get WooCommerce Environment Variables safely.
  * Returns null if credentials are not configured or are placeholder values.
  */
@@ -631,10 +644,11 @@ export function scoreAndRankWooProducts(
  */
 export async function getWooProductVariations(productId: string | number): Promise<WooProductVariation[]> {
   const creds = getWooCommerceCredentials();
-  if (!creds) return [];
+  const safeProductId = parseStrictNumericId(productId);
+  if (!creds || !safeProductId) return [];
 
   try {
-    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/${productId}/variations?per_page=100`, {
+    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/${safeProductId}/variations?per_page=100`, {
       method: "GET",
       headers: {
         Authorization: creds.authHeader,
@@ -665,11 +679,13 @@ export async function getWooVariationById(
   variationId: string | number
 ): Promise<WooProductVariation | null> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !productId || !variationId) return null;
+  const safeProductId = parseStrictNumericId(productId);
+  const safeVariationId = parseStrictNumericId(variationId);
+  if (!creds || !safeProductId || !safeVariationId) return null;
 
   try {
     const res = await fetch(
-      `${creds.baseUrl}/wp-json/wc/v3/products/${productId}/variations/${variationId}`,
+      `${creds.baseUrl}/wp-json/wc/v3/products/${safeProductId}/variations/${safeVariationId}`,
       {
         method: "GET",
         headers: {
@@ -742,10 +758,11 @@ export async function getWooProductBySlug(slug: string): Promise<Product | null>
  */
 export async function getWooProductById(id: string | number): Promise<Product | null> {
   const creds = getWooCommerceCredentials();
-  if (!creds) return null;
+  const safeId = parseStrictNumericId(id);
+  if (!creds || !safeId) return null;
 
   try {
-    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/${id}`, {
+    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/${safeId}`, {
       method: "GET",
       headers: {
         Authorization: creds.authHeader,
@@ -927,10 +944,11 @@ export async function getWooBrandBySlug(slugOrId: string): Promise<WooBrand | nu
  */
 export async function getWooCustomerById(customerId: number): Promise<any | null> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !customerId) return null;
+  const safeCustomerId = parseStrictNumericId(customerId);
+  if (!creds || !safeCustomerId) return null;
 
   try {
-    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${customerId}`, {
+    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${safeCustomerId}`, {
       method: "GET",
       headers: {
         Authorization: creds.authHeader,
@@ -952,12 +970,13 @@ export async function getWooCustomerById(customerId: number): Promise<any | null
  */
 export async function deleteWooCustomer(customerId: number): Promise<{ success: boolean; message?: string }> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !customerId) {
-    return { success: false, message: "WooCommerce credentials or customer ID missing." };
+  const safeCustomerId = parseStrictNumericId(customerId);
+  if (!creds || !safeCustomerId) {
+    return { success: false, message: "WooCommerce credentials or valid customer ID missing." };
   }
 
   try {
-    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${customerId}?force=true`, {
+    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${safeCustomerId}?force=true`, {
       method: "DELETE",
       headers: {
         Authorization: creds.authHeader,
@@ -989,12 +1008,13 @@ export async function updateWooCustomerPassword(
   newPassword: string
 ): Promise<{ success: boolean; message?: string }> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !customerId || !newPassword) {
-    return { success: false, message: "WooCommerce credentials, customer ID, or password missing." };
+  const safeCustomerId = parseStrictNumericId(customerId);
+  if (!creds || !safeCustomerId || !newPassword) {
+    return { success: false, message: "WooCommerce credentials, valid customer ID, or password missing." };
   }
 
   try {
-    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${customerId}`, {
+    const res = await fetch(`${creds.baseUrl}/wp-json/wc/v3/customers/${safeCustomerId}`, {
       method: "PUT",
       headers: {
         Authorization: creds.authHeader,
@@ -1099,10 +1119,8 @@ const cachedProductReviews = new Map<string, { data: WooReview[]; expiresAt: num
  */
 export async function getWooProductReviews(productId: string | number, forceFresh = false): Promise<WooReview[]> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !productId) return [];
-
-  const cleanId = String(productId).replace(/\D/g, "");
-  if (!cleanId) return [];
+  const cleanId = parseStrictNumericId(productId);
+  if (!creds || !cleanId) return [];
 
   const now = Date.now();
   const cached = cachedProductReviews.get(cleanId);
@@ -1249,8 +1267,9 @@ export async function createWooProductReview(
   input: CreateWooReviewInput
 ): Promise<CreateWooReviewResult> {
   const creds = getWooCommerceCredentials();
-  if (!creds || !input.productId) {
-    return { success: false, message: "WooCommerce API service unavailable." };
+  const safeProductId = parseStrictNumericId(input.productId);
+  if (!creds || !safeProductId) {
+    return { success: false, message: "WooCommerce API service unavailable or invalid product ID." };
   }
 
   try {
@@ -1261,7 +1280,7 @@ export async function createWooProductReview(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        product_id: input.productId,
+        product_id: Number(safeProductId),
         rating: input.rating,
         review: input.review,
         reviewer: input.reviewer,

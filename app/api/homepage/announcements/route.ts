@@ -21,10 +21,10 @@ export async function GET() {
         },
       }
     );
-  } catch (err: any) {
-    console.error("[API Homepage Announcements GET] Error:", err);
+  } catch (err) {
+    console.error("[API Homepage Announcements GET] Error:", err instanceof Error ? err.message : "Unexpected error");
     return NextResponse.json(
-      { success: false, error: err.message || "Failed to fetch announcements" },
+      { success: false, error: "Failed to fetch announcements." },
       { status: 500 }
     );
   }

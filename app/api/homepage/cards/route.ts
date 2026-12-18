@@ -27,10 +27,10 @@ export async function GET() {
         },
       }
     );
-  } catch (err: any) {
-    console.error("[API Homepage Cards GET] Error:", err);
+  } catch (err) {
+    console.error("[API Homepage Cards GET] Error:", err instanceof Error ? err.message : "Unexpected error");
     return NextResponse.json(
-      { success: false, error: err.message || "Failed to fetch homepage cards" },
+      { success: false, error: "Failed to fetch homepage cards." },
       { status: 500 }
     );
   }

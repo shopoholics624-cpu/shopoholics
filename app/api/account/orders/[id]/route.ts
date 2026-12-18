@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 import { normalizeWordPressImageUrl } from "@/lib/utils";
+import { parseStrictNumericId } from "@/lib/woocommerce";
 
 function getWooCredentials() {
   const url = process.env.WOOCOMMERCE_URL;
@@ -28,10 +29,10 @@ export async function GET(
     }
 
     const resolvedParams = await params;
-    const orderId = resolvedParams.id;
-    if (!orderId) {
+    const safeOrderId = parseStrictNumericId(resolvedParams?.id);
+    if (!safeOrderId) {
       return NextResponse.json(
-        { success: false, message: "Order ID is required." },
+        { success: false, message: "Invalid order ID. Must be a positive integer." },
         { status: 400 }
       );
     }
@@ -45,7 +46,7 @@ export async function GET(
     }
 
     // Fetch order from WooCommerce REST API
-    const res = await fetch(`${credentials.baseUrl}/wp-json/wc/v3/orders/${orderId}`, {
+    const res = await fetch(`${credentials.baseUrl}/wp-json/wc/v3/orders/${safeOrderId}`, {
       headers: { Authorization: credentials.authHeader },
       cache: "no-store",
     });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getWooProductById } from "@/lib/woocommerce";
+import crypto from "crypto";
+import { getWooProductById, parseStrictNumericId } from "@/lib/woocommerce";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 import {
   readCompareFromFile,
@@ -10,12 +11,34 @@ import {
 import { Product } from "@/types/product";
 
 const COMPARE_SESSION_COOKIE_NAME = "shopoholics_compare_session";
+const GUEST_COMPARE_SESSION_REGEX =
+  /^compare_sess_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{10,16}_[a-z0-9]{1,12})$/i;
+
+function isValidGuestCompareSessionId(value: string): boolean {
+  return typeof value === "string" && value.length <= 80 && GUEST_COMPARE_SESSION_REGEX.test(value);
+}
+
+function buildInvalidGuestCompareResponse() {
+  const response = NextResponse.json(
+    { success: false, message: "Invalid guest session cookie.", compareIds: [], items: [] },
+    { status: 400 }
+  );
+  response.cookies.set(COMPARE_SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}
 
 interface ResolvedCompareContext {
   compareKey: string;
   customerId: number | null;
   guestSessionId: string;
   isNewGuestSession: boolean;
+  invalidGuestCookie: boolean;
 }
 
 /**
@@ -41,24 +64,39 @@ async function resolveCompareContext(): Promise<ResolvedCompareContext> {
       customerId: custId,
       guestSessionId: "",
       isNewGuestSession: false,
+      invalidGuestCookie: false,
     };
   }
 
   // Guest Compare Session
   const existingGuestSession = cookieStore.get(COMPARE_SESSION_COOKIE_NAME)?.value;
-  let guestSessionId = existingGuestSession || "";
-  let isNewGuestSession = false;
+  if (existingGuestSession !== undefined && existingGuestSession !== "") {
+    if (!isValidGuestCompareSessionId(existingGuestSession)) {
+      return {
+        compareKey: "",
+        customerId: null,
+        guestSessionId: "",
+        isNewGuestSession: false,
+        invalidGuestCookie: true,
+      };
+    }
 
-  if (!guestSessionId) {
-    guestSessionId = `compare_sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    isNewGuestSession = true;
+    return {
+      compareKey: `guest_${existingGuestSession}`,
+      customerId: null,
+      guestSessionId: existingGuestSession,
+      isNewGuestSession: false,
+      invalidGuestCookie: false,
+    };
   }
 
+  const guestSessionId = `compare_sess_${crypto.randomUUID()}`;
   return {
     compareKey: `guest_${guestSessionId}`,
     customerId: null,
     guestSessionId,
-    isNewGuestSession,
+    isNewGuestSession: true,
+    invalidGuestCookie: false,
   };
 }
 
@@ -69,7 +107,9 @@ async function resolveCompareContext(): Promise<ResolvedCompareContext> {
 async function fetchAuthoritativeCompareProducts(
   ids: string[]
 ): Promise<{ products: Product[]; validIds: string[] }> {
-  const uniqueIds = Array.from(new Set(ids.map((id) => String(id)).filter(Boolean))).slice(0, 4);
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => parseStrictNumericId(id)).filter((id): id is string => id !== null))
+  ).slice(0, 4);
   if (uniqueIds.length === 0) return { products: [], validIds: [] };
 
   const results = await Promise.all(
@@ -95,7 +135,9 @@ async function fetchAuthoritativeCompareProducts(
 export async function GET() {
   try {
     const context = await resolveCompareContext();
-    const cookieStore = await cookies();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCompareResponse();
+    }
 
     const storedIds = await readCompareFromFile(context.compareKey);
     const { products, validIds } = await fetchAuthoritativeCompareProducts(storedIds);
@@ -113,7 +155,7 @@ export async function GET() {
     });
 
     if (context.isNewGuestSession && context.guestSessionId) {
-      cookieStore.set(COMPARE_SESSION_COOKIE_NAME, context.guestSessionId, {
+      response.cookies.set(COMPARE_SESSION_COOKIE_NAME, context.guestSessionId, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -138,20 +180,48 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const context = await resolveCompareContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCompareResponse();
+    }
     const body = await request.json();
     const { action = "toggle", productId, guestIds } = body;
 
     let currentIds = await readCompareFromFile(context.compareKey);
     let limitReached = false;
 
-    if (action === "merge" && Array.isArray(guestIds)) {
-      const merged = Array.from(new Set([...currentIds, ...guestIds.map((id) => String(id))]));
-      if (merged.length > 4) {
-        limitReached = true;
+    if (action === "merge") {
+      if (guestIds !== undefined) {
+        if (!Array.isArray(guestIds)) {
+          return NextResponse.json(
+            { success: false, message: "Invalid compare merge payload." },
+            { status: 400 }
+          );
+        }
+        const safeGuestIds: string[] = [];
+        for (const rawId of guestIds) {
+          const safeId = parseStrictNumericId(rawId);
+          if (!safeId) {
+            return NextResponse.json(
+              { success: false, message: "Invalid product ID in compare list. Must be a positive integer." },
+              { status: 400 }
+            );
+          }
+          safeGuestIds.push(safeId);
+        }
+        const merged = Array.from(new Set([...currentIds, ...safeGuestIds]));
+        if (merged.length > 4) {
+          limitReached = true;
+        }
+        currentIds = merged.slice(0, 4);
       }
-      currentIds = merged.slice(0, 4);
-    } else if (productId) {
-      const pId = String(productId).trim();
+    } else if (action !== "clear") {
+      const pId = parseStrictNumericId(productId);
+      if (!pId) {
+        return NextResponse.json(
+          { success: false, message: "Invalid product ID. Must be a positive integer." },
+          { status: 400 }
+        );
+      }
       if (action === "add") {
         if (!currentIds.includes(pId)) {
           if (currentIds.length >= 4) {
@@ -184,7 +254,7 @@ export async function POST(request: NextRequest) {
       await writeCompareToFile(context.compareKey, validIds);
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       compareKey: context.compareKey,
       customerId: context.customerId,
@@ -192,6 +262,18 @@ export async function POST(request: NextRequest) {
       items: products,
       limitReached,
     });
+
+    if (context.isNewGuestSession && context.guestSessionId) {
+      response.cookies.set(COMPARE_SESSION_COOKIE_NAME, context.guestSessionId, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30, // 30 days
+      });
+    }
+
+    return response;
   } catch (error) {
     console.error("[API /api/compare POST Error]:", error);
     return NextResponse.json(
@@ -207,6 +289,9 @@ export async function POST(request: NextRequest) {
 export async function DELETE() {
   try {
     const context = await resolveCompareContext();
+    if (context.invalidGuestCookie) {
+      return buildInvalidGuestCompareResponse();
+    }
     await deleteCompareFile(context.compareKey);
 
     return NextResponse.json({

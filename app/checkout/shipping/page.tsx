@@ -12,10 +12,7 @@ import {
   Receipt,
   Building2,
   AlertCircle,
-  Search,
   CheckCircle2,
-  Loader2,
-  UserCheck,
   Sparkles,
 } from "lucide-react";
 
@@ -39,8 +36,6 @@ export default function ShippingPage() {
     country: shippingAddress.country || "India",
   });
 
-  const [lookupInput, setLookupInput] = useState("");
-  const [isChecking, setIsChecking] = useState(false);
   const [lookupStatus, setLookupStatus] = useState<{
     type: "success" | "error" | "info";
     message: string;
@@ -48,21 +43,21 @@ export default function ShippingPage() {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Function to fetch and auto-fill customer details from Admin/WooCommerce database
-  const handleCheckCustomer = async (queryInput?: string) => {
-    const rawQuery = (queryInput !== undefined ? queryInput : lookupInput).trim();
-    setIsChecking(true);
-    setLookupStatus(null);
+  // Initial load: Auto-fill saved details ONLY when customer is authenticated
+  useEffect(() => {
+    let isMounted = true;
 
-    try {
-      const url = rawQuery
-        ? `/api/customer/lookup?query=${encodeURIComponent(rawQuery)}`
-        : `/api/customer/lookup`;
+    async function loadAuthenticatedProfile() {
+      try {
+        const res = await fetch("/api/customer/lookup", { cache: "no-store" });
+        if (res.status === 401 || !res.ok) {
+          // Guest user: silently allow manual shipping detail entry
+          return;
+        }
 
-      const res = await fetch(url, { cache: "no-store" });
-      const data = await res.json();
+        const data = await res.json();
+        if (!isMounted || !data.success || !data.customer) return;
 
-      if (res.ok && data.success && data.customer) {
         const c = data.customer;
         setFormData((prev) => ({
           ...prev,
@@ -79,41 +74,20 @@ export default function ShippingPage() {
           country: c.country || prev.country || "India",
         }));
 
-        if (c.phone && !lookupInput) {
-          setLookupInput(c.phone);
-        } else if (c.email && !lookupInput) {
-          setLookupInput(c.email);
-        }
-
         setLookupStatus({
           type: "success",
           message: `Customer details for "${c.fullName || c.firstName || "Customer"}" automatically pre-filled. You can review and edit any field before submitting.`,
         });
-
-        // Clear existing validation errors on auto-fill
         setErrors({});
-      } else {
-        setLookupStatus({
-          type: "error",
-          message:
-            data.message ||
-            "No saved customer details found. Please enter your details manually below.",
-        });
+      } catch (err) {
+        console.warn("[Shipping Autofill Warning]:", err);
       }
-    } catch (err: any) {
-      console.warn("[Check Customer Lookup Error]:", err);
-      setLookupStatus({
-        type: "error",
-        message: "Unable to retrieve customer details. Please enter your information manually.",
-      });
-    } finally {
-      setIsChecking(false);
     }
-  };
 
-  // Initial load: Attempt automatic lookup if logged in
-  useEffect(() => {
-    handleCheckCustomer();
+    loadAuthenticatedProfile();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const validateForm = (): boolean => {
@@ -305,32 +279,16 @@ export default function ShippingPage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-1">
             <label className="text-xs font-bold text-[#5a403c] uppercase">Mobile Number (India) *</label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="tel"
-                maxLength={10}
-                placeholder="e.g. 9876543210"
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                className={`w-full px-3.5 py-2.5 rounded-xl bg-white text-xs font-semibold border ${
-                  errors.phone ? "border-rose-500 bg-rose-50/20" : "border-[#e3beb8]"
-                } focus:outline-none focus:border-[#8b0000]`}
-              />
-              <button
-                type="button"
-                onClick={() => handleCheckCustomer(formData.phone || formData.email)}
-                disabled={isChecking}
-                className="px-3 py-2.5 bg-[#8b0000] hover:bg-[#a00000] active:scale-[0.98] text-white text-xs font-bold rounded-xl transition-all shadow-xs flex items-center gap-1 cursor-pointer disabled:opacity-60 shrink-0"
-                title="Check customer details from database"
-              >
-                {isChecking ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <UserCheck className="w-3.5 h-3.5" />
-                )}
-                <span>Check</span>
-              </button>
-            </div>
+            <input
+              type="tel"
+              maxLength={10}
+              placeholder="e.g. 9876543210"
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              className={`w-full px-4 py-2.5 rounded-xl bg-white text-xs font-semibold border ${
+                errors.phone ? "border-rose-500 bg-rose-50/20" : "border-[#e3beb8]"
+              } focus:outline-none focus:border-[#8b0000]`}
+            />
             {errors.phone && (
               <p className="text-[10px] font-semibold text-rose-600 flex items-center gap-1">
                 <AlertCircle className="w-3 h-3" /> {errors.phone}
