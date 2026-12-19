@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Product } from "@/types/product";
+import { isProductAvailable } from "@/lib/product-availability";
 import { FilterSidebar } from "@/components/shop/filter-sidebar";
 import { ProductCard } from "@/components/common/product-card";
 import { SlidersHorizontal, Search } from "lucide-react";
@@ -175,7 +176,7 @@ function ShopContent() {
     if (dealParam && !product.isDeal && !product.discountPercentage) {
       return false;
     }
-    if (inStockOnly && product.variants?.some((v) => v.inStock === false)) {
+    if (inStockOnly && !isProductAvailable(product)) {
       return false;
     }
     if (searchQuery.trim() !== "" && !isWooLive) {
@@ -434,7 +435,7 @@ export default function ShopPage() {
         <div className="min-h-screen flex items-center justify-center bg-white">
           <div className="flex flex-col items-center gap-3">
             <div className="w-8 h-8 rounded-full border-2 border-[#8b0000] border-t-transparent animate-spin" />
-            <p className="text-xs text-[#5a403c] font-bold">Loading Shop...</p>
+            <p className="text-xs text-[#5a403c] font-bold">Loading...</p>
           </div>
         </div>
       }

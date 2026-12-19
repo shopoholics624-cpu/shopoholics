@@ -209,7 +209,7 @@ export default function AddressesPage() {
       <div className="py-16 bg-white min-h-[60vh] flex flex-col items-center justify-center space-y-4">
         <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin" />
         <p className="text-xs font-bold text-[#8e706b] uppercase tracking-wider">
-          Loading Saved Addresses...
+          Loading...
         </p>
       </div>
     );

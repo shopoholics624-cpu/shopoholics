@@ -376,7 +376,7 @@ export function Header() {
                             <div className="space-y-1">
                               {isLoadingCategories ? (
                                 <div className="p-4 text-xs font-semibold text-[#5a403c] text-center animate-pulse">
-                                  Loading categories...
+                                  Loading...
                                 </div>
                               ) : categoryTree.length === 0 ? (
                                 <div className="p-4 text-xs font-semibold text-[#5a403c] text-center">

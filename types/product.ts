@@ -17,6 +17,11 @@ export interface ProductVariant {
   image: string;
   inStock: boolean;
   stockStatus?: "instock" | "outofstock" | "onbackorder";
+  status?: "draft" | "pending" | "private" | "publish";
+  purchasable?: boolean;
+  manageStock?: boolean;
+  stockQuantity?: number | null;
+  backordersAllowed?: boolean;
 }
 
 export interface ProductSpec {
@@ -190,6 +195,12 @@ export interface Product {
   sku?: string;
   inStock?: boolean;
   stockStatus?: "instock" | "outofstock" | "onbackorder";
+  status?: "draft" | "pending" | "private" | "publish";
+  purchasable?: boolean;
+  manageStock?: boolean;
+  stockQuantity?: number | null;
+  backordersAllowed?: boolean;
+  variationCount?: number;
 }
 
 export interface CategoryFilter {

@@ -3,8 +3,8 @@ import { HeroSlide, AnnouncementItem, HomepageOffer, HomepageCard } from "@/type
 export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
   {
     id: "hero-sale-coming-soon",
-    title: "Ho.. Ho.. Hold On! The Biggest Sale of the Year is Coming Soon",
-    alt: "Ho.. Ho.. Hold On! The Biggest Sale of the year is Coming Soon - Shop-O-Holics",
+    title: "Get Upto 70% OFF on Accessories",
+    alt: "Get Upto 70% OFF on Accessories - Power Up Your Devices with Smart Accessories - Shop-O-Holics",
     desktopImage: "/images/hero-sale-horizontal.jpg",
     mobileImage: "/images/hero-sale-vertical.jpg",
     redirectType: "shop",
@@ -14,10 +14,10 @@ export const DEFAULT_HERO_SLIDES: HeroSlide[] = [
   },
   {
     id: "hero-1",
-    title: "Upgrade Your Everyday Tech",
-    alt: "Upgrade Your Everyday Tech - Original products, top brands",
-    desktopImage: "/images/hero-banner-1.jpg",
-    mobileImage: "/images/hero-banner-1.jpg",
+    title: "Christmas & New Year Sale — AppleCare Plus for Re. 1",
+    alt: "Christmas & New Year Sale - Buy Apple iPhone and get AppleCare Plus for 2yrs for just Re.1",
+    desktopImage: "/images/hero-applecare-horizontal.jpg",
+    mobileImage: "/images/hero-applecare-vertical.jpg",
     redirectType: "shop",
     redirectValue: "",
     order: 2,

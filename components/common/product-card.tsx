@@ -3,14 +3,23 @@
 import { motion } from "framer-motion";
 import { DemoLink as Link } from "@/components/demo/demo-link";
 import { ShoppingBag, ArrowLeftRight, Check, Gift, Loader2, AlertCircle, Heart } from "lucide-react";
-import { Product } from "@/types/product";
+import { Product, ProductVariant } from "@/types/product";
 import { formatPrice } from "@/lib/utils";
+import {
+  fetchProductVariationsCached,
+  hasRealVariationsLoaded,
+  isProductAvailable,
+  isVariableProduct,
+  isVariantAvailable,
+  transformRawWooVariationToVariant,
+} from "@/lib/product-availability";
 import { useCart } from "@/hooks/use-cart";
 import { useCompare } from "@/hooks/use-compare";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { useDemo } from "@/hooks/use-demo";
 import { RatingStars } from "./rating-stars";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 interface ProductCardProps {
   product: Product;
@@ -18,6 +27,7 @@ interface ProductCardProps {
 }
 
 export function ProductCard({ product, variant = "standard" }: ProductCardProps) {
+  const router = useRouter();
   const { addToCartAsync } = useCart();
   const { addToCompare, isInCompare, removeFromCompare } = useCompare();
   const { isInWishlist, toggleWishlist } = useWishlist();
@@ -25,6 +35,8 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
   const [added, setAdded] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
+  const [resolvedVariants, setResolvedVariants] = useState<ProductVariant[] | null>(null);
+  const [confirmedOutOfStock, setConfirmedOutOfStock] = useState(false);
 
   const inCompare = isInCompare(product.id);
   const inWishlist = isInWishlist(product.id);
@@ -41,19 +53,80 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
     toggleWishlist(product);
   };
 
+  const isAnyVariantInStock = confirmedOutOfStock
+    ? false
+    : isProductAvailable(
+        resolvedVariants
+          ? { ...product, variants: resolvedVariants, hasVariations: resolvedVariants.length > 0 }
+          : product
+      );
+
   const handleAddToCart = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
 
-    if (isAdding) return;
+    if (isAdding || !isAnyVariantInStock) return;
     setIsAdding(true);
     setCardError(null);
 
     try {
-      const isVariable = product.type === "variable" || (product.variants && product.variants.length > 1);
+      if (isVariableProduct(product)) {
+        let candidateVariants: ProductVariant[] = resolvedVariants || [];
+
+        if (candidateVariants.length === 0) {
+          if (hasRealVariationsLoaded(product)) {
+            candidateVariants = product.variants;
+          } else {
+            const rawVars = await fetchProductVariationsCached(product.id);
+            candidateVariants = rawVars.map((v) =>
+              transformRawWooVariationToVariant(v, {
+                parentPrice: product.price,
+                parentSku: product.sku,
+                featuredImage: product.featuredImage,
+              })
+            );
+            setResolvedVariants(candidateVariants);
+          }
+        }
+
+        const validVariants = candidateVariants.filter((v) => isVariantAvailable(v));
+
+        if (validVariants.length === 0) {
+          setConfirmedOutOfStock(true);
+          setCardError("This product is currently out of stock.");
+          setTimeout(() => setCardError(null), 3500);
+          return;
+        }
+
+        if (validVariants.length > 1) {
+          router.push(`/products/${product.slug}`);
+          return;
+        }
+
+        const singleVariant = validVariants[0];
+        const res = await addToCartAsync(
+          product,
+          singleVariant,
+          1,
+          singleVariant.attributes,
+          true
+        );
+
+        if (res && !res.success) {
+          setCardError(res.message || "This product is currently unavailable.");
+          setTimeout(() => setCardError(null), 3500);
+        } else {
+          setAdded(true);
+          setTimeout(() => setAdded(false), 1800);
+        }
+        return;
+      }
+
+      const simpleVariant =
+        product.variants && product.variants.length > 0 ? product.variants[0] : undefined;
       const res = await addToCartAsync(
         product,
-        isVariable ? undefined : product.variants?.[0],
+        simpleVariant,
         1,
         undefined,
         true
@@ -66,8 +139,8 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
         setAdded(true);
         setTimeout(() => setAdded(false), 1800);
       }
-    } catch (err) {
-      setCardError("This product is currently unavailable.");
+    } catch {
+      setCardError("Unable to verify product availability. Please try again.");
       setTimeout(() => setCardError(null), 3500);
     } finally {
       setIsAdding(false);
@@ -89,11 +162,6 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
       addToCompare(product);
     }
   };
-
-  const isAnyVariantInStock =
-    product.variants && product.variants.length > 0
-      ? product.variants.some((v) => v.inStock && v.stockStatus !== "outofstock")
-      : product.inStock !== false;
 
   const originalPriceNum = product.originalPrice || 0;
   const currentPriceNum = product.price || 0;
@@ -381,6 +449,11 @@ export function ProductCard({ product, variant = "standard" }: ProductCardProps)
                     <>
                       <Loader2 className="w-3 h-3 animate-spin" />
                       <span>Adding...</span>
+                    </>
+                  ) : cardError ? (
+                    <>
+                      <AlertCircle className="w-3 h-3" />
+                      <span>Unavailable</span>
                     </>
                   ) : added ? (
                     <>

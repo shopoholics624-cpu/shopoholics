@@ -76,7 +76,7 @@ export default function CartPage() {
         {!isHydrated ? (
           <div className="py-20 text-center space-y-3">
             <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin mx-auto" />
-            <p className="text-xs font-bold text-[#5a403c]">Loading your shopping bag...</p>
+            <p className="text-xs font-bold text-[#5a403c]">Loading...</p>
           </div>
         ) : items.length > 0 ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">

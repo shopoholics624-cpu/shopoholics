@@ -45,6 +45,7 @@ export interface WooVariationAttribute {
 
 export interface WooProductVariation {
   id: number;
+  status?: "draft" | "pending" | "private" | "publish";
   date_created: string;
   date_modified: string;
   description: string;
@@ -54,8 +55,11 @@ export interface WooProductVariation {
   sale_price: string;
   on_sale: boolean;
   purchasable: boolean;
+  manage_stock?: boolean | "parent";
   stock_quantity: number | null;
   stock_status: "instock" | "outofstock" | "onbackorder";
+  backorders?: string;
+  backorders_allowed?: boolean;
   weight: string;
   dimensions: {
     length: string;
@@ -88,9 +92,11 @@ export interface WooProduct {
   total_sales: number;
   virtual: boolean;
   downloadable: boolean;
+  manage_stock?: boolean;
   stock_quantity: number | null;
   stock_status: "instock" | "outofstock" | "onbackorder";
   backorders: string;
+  backorders_allowed?: boolean;
   weight: string;
   dimensions: {
     length: string;

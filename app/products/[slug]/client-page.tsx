@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Product } from "@/types/product";
+import { Product, ProductVariant } from "@/types/product";
 import { useCart } from "@/hooks/use-cart";
 import { useCompare } from "@/hooks/use-compare";
 import { useWishlist } from "@/hooks/use-wishlist";
@@ -9,6 +9,13 @@ import { useDemo } from "@/hooks/use-demo";
 import { formatPrice } from "@/lib/utils";
 import { normalizeAttributeName } from "@/lib/woocommerce";
 import { isColourAttribute } from "@/lib/attribute-utils";
+import {
+  doesVariantMatchAttributes,
+  findSelectedValueForGroup,
+  findVariantAttributeValue,
+  isVariantAvailable,
+  normalizeAttrKeyForMatch,
+} from "@/lib/product-availability";
 import { RatingStars } from "@/components/common/rating-stars";
 import { FreeGiftBundleCard } from "@/components/product/free-gift-bundle-card";
 import { ProductInformation } from "@/components/product-info/product-information";
@@ -115,10 +122,13 @@ export default function ProductDetailClient({
     };
   }, [slug]);
 
-  // Initial attribute selections setup from first in-stock variant
+  // Initial attribute selections setup from first genuinely available variant
   useEffect(() => {
     if (product?.variants && product.variants.length > 0) {
-      const initialVariant = product.variants.find((v) => v.inStock) || product.variants[0];
+      const initialIdx = product.variants.findIndex((v) => isVariantAvailable(v));
+      const resolvedIdx = initialIdx !== -1 ? initialIdx : 0;
+      setSelectedVariantIndex(resolvedIdx);
+      const initialVariant = product.variants[resolvedIdx];
       if (initialVariant?.attributes) {
         setSelectedAttributes(initialVariant.attributes);
       }
@@ -151,8 +161,8 @@ export default function ProductDetailClient({
     return [];
   }, [product]);
 
-  // Match selected attributes to active variant
-  const activeVariant = useMemo(() => {
+  // Match selected attributes to active variant (never silently fall back to unrelated in-stock variant)
+  const activeVariant: ProductVariant = useMemo(() => {
     if (!product) {
       return {
         id: "default",
@@ -162,9 +172,24 @@ export default function ProductDetailClient({
         price: 0,
         image: "",
         inStock: false,
+        stockStatus: "outofstock",
       };
     }
     if (!product.variants || product.variants.length === 0) {
+      const isSimpleInStock =
+        product.type !== "variable" &&
+        !product.hasVariations &&
+        product.status !== "draft" &&
+        product.status !== "private" &&
+        product.purchasable !== false &&
+        product.inStock !== false &&
+        product.stockStatus !== "outofstock" &&
+        !(
+          product.manageStock === true &&
+          !product.backordersAllowed &&
+          product.stockStatus !== "onbackorder" &&
+          (typeof product.stockQuantity !== "number" || product.stockQuantity <= 0)
+        );
       return {
         id: `default-${product.id}`,
         name: "Standard Edition",
@@ -173,23 +198,67 @@ export default function ProductDetailClient({
         price: product.price,
         originalPrice: product.originalPrice,
         image: product.featuredImage,
-        inStock: true,
+        inStock: isSimpleInStock,
+        stockStatus: product.stockStatus || (isSimpleInStock ? "instock" : "outofstock"),
+        purchasable: product.purchasable,
+        manageStock: product.manageStock,
+        stockQuantity: product.stockQuantity,
+        backordersAllowed: product.backordersAllowed,
       };
     }
 
-    if (Object.keys(selectedAttributes).length > 0) {
-      const exactMatch = product.variants.find((v) => {
-        if (!v.attributes) return false;
-        return Object.entries(selectedAttributes).every(([attrKey, selectedVal]) => {
-          const vVal = v.attributes?.[attrKey] || v.attributes?.[attrKey.toLowerCase()];
-          return !vVal || vVal.toLowerCase() === selectedVal.toLowerCase();
-        });
-      });
-      if (exactMatch) return exactMatch;
+    if (attributeGroups.length > 0) {
+      const isComplete = attributeGroups.every((g) =>
+        Boolean(findSelectedValueForGroup(g.name, selectedAttributes))
+      );
+
+      if (isComplete) {
+        const matches = product.variants.filter((v) =>
+          doesVariantMatchAttributes(v, attributeGroups, selectedAttributes)
+        );
+        if (matches.length > 0) {
+          return matches.find((v) => isVariantAvailable(v)) || matches[0];
+        }
+      }
+
+      // Incomplete or non-existent combination: must NEVER show In Stock or fall back silently
+      return {
+        id: `unavailable-${product.id}`,
+        sku: product.sku || `SKU-${product.id}`,
+        name: "Unavailable Combination",
+        colorName: "Standard",
+        colorHex: "#8B0000",
+        attributes: selectedAttributes,
+        price: product.price,
+        originalPrice: product.originalPrice,
+        image: product.featuredImage,
+        inStock: false,
+        stockStatus: "outofstock",
+        purchasable: false,
+      };
     }
 
     return product.variants[selectedVariantIndex] || product.variants[0];
-  }, [product, selectedAttributes, selectedVariantIndex]);
+  }, [product, attributeGroups, selectedAttributes, selectedVariantIndex]);
+
+  const maxStockQuantity = useMemo(() => {
+    if (
+      activeVariant.manageStock === true &&
+      !activeVariant.backordersAllowed &&
+      activeVariant.stockStatus !== "onbackorder" &&
+      typeof activeVariant.stockQuantity === "number" &&
+      activeVariant.stockQuantity > 0
+    ) {
+      return activeVariant.stockQuantity;
+    }
+    return null;
+  }, [activeVariant]);
+
+  useEffect(() => {
+    if (maxStockQuantity !== null && quantity > maxStockQuantity) {
+      setQuantity(maxStockQuantity);
+    }
+  }, [maxStockQuantity, quantity]);
 
   const inCompare = product ? isInCompare(product.id) : false;
 
@@ -215,8 +284,20 @@ export default function ProductDetailClient({
   }, [isLightboxOpen]);
 
   const handleAddToCart = async () => {
-    if (!product) return;
-    const res = await addToCartAsync(product, activeVariant, quantity, selectedAttributes, false);
+    if (!product || !isVariantAvailable(activeVariant)) return;
+    if (
+      attributeGroups.length > 0 &&
+      (product.type === "variable" || product.hasVariations) &&
+      !activeVariant.wooVariationId
+    ) {
+      return;
+    }
+
+    const attrsToSend =
+      activeVariant.attributes && Object.keys(activeVariant.attributes).length > 0
+        ? activeVariant.attributes
+        : selectedAttributes;
+    const res = await addToCartAsync(product, activeVariant, quantity, attrsToSend, false);
     if (res.success) {
       setAdded(true);
       setTimeout(() => setAdded(false), 2000);
@@ -250,85 +331,116 @@ export default function ProductDetailClient({
     if (!product || !product.variants || product.variants.length === 0) return;
 
     const normGroup = normalizeAttributeName(groupName);
-    const isColourSelect = isColourAttribute(groupName);
+    const normGroupKey = normalizeAttrKeyForMatch(groupName);
 
-    const nextAttrs: Record<string, string> = {
-      ...selectedAttributes,
-      [groupName]: optionValue,
-      [groupName.toLowerCase()]: optionValue,
-      [normGroup]: optionValue,
-    };
-
-    const matchingIdx = product.variants.findIndex((v) => {
-      if (!v.inStock || v.stockStatus === "outofstock") return false;
-      if (!v.attributes) return true;
-
-      const vVal =
-        Object.entries(v.attributes).find(([k]) => {
-          const cleanK = normalizeAttributeName(k);
-          return cleanK.toLowerCase() === normGroup.toLowerCase() || (isColourSelect && isColourAttribute(k));
-        })?.[1] || (isColourSelect ? v.colorName : undefined);
-
-      if (vVal && vVal.toLowerCase() !== "standard" && vVal.toLowerCase() !== optionValue.toLowerCase()) {
-        return false;
+    // Build nextAttrs keeping other groups intact while updating the clicked group cleanly
+    const nextAttrs: Record<string, string> = {};
+    Object.entries(selectedAttributes).forEach(([k, val]) => {
+      if (normalizeAttrKeyForMatch(k) !== normGroupKey) {
+        nextAttrs[k] = val;
       }
+    });
+    nextAttrs[groupName] = optionValue;
+    nextAttrs[groupName.toLowerCase()] = optionValue;
+    nextAttrs[normGroup] = optionValue;
 
-      if (!isColourSelect) {
-        const selectedColourVal = Object.entries(selectedAttributes).find(([k]) => isColourAttribute(k))?.[1];
-        if (selectedColourVal) {
-          const vColourVal = Object.entries(v.attributes).find(([k]) => isColourAttribute(k))?.[1] || v.colorName;
-          if (vColourVal && vColourVal.toLowerCase() !== "standard" && vColourVal.toLowerCase() !== selectedColourVal.toLowerCase()) {
-            return false;
-          }
-        }
+    // 1. Check if an exact variation exists for (clicked option + all other currently selected attributes)
+    if (attributeGroups.length > 0) {
+      const exactMatches = product.variants.filter((v) =>
+        doesVariantMatchAttributes(v, attributeGroups, nextAttrs)
+      );
+      if (exactMatches.length > 0) {
+        const chosen = exactMatches.find((v) => isVariantAvailable(v)) || exactMatches[0];
+        const chosenIdx = product.variants.indexOf(chosen);
+        if (chosenIdx !== -1) setSelectedVariantIndex(chosenIdx);
+        setSelectedAttributes(nextAttrs);
+        return;
       }
+    }
 
-      return true;
+    // 2. If the exact combination doesn't exist at all (sparse attribute matrix like RAM + Storage pairs),
+    // find the best matching available variation that has the clicked option, preserving as many other selections as possible.
+    const candidates = product.variants.filter((v) => {
+      const vOpt = findVariantAttributeValue(v, groupName);
+      return vOpt && vOpt.toLowerCase().trim() === optionValue.toLowerCase().trim();
     });
 
-    if (matchingIdx !== -1) {
-      const bestVariant = product.variants[matchingIdx];
+    if (candidates.length > 0) {
+      const scoreVariant = (v: ProductVariant) => {
+        let score = isVariantAvailable(v) ? 1000 : 0;
+        for (const group of attributeGroups) {
+          if (normalizeAttrKeyForMatch(group.name) === normGroupKey) continue;
+          const currentOtherVal = findSelectedValueForGroup(group.name, nextAttrs);
+          const vOtherVal = findVariantAttributeValue(v, group.name);
+          if (
+            currentOtherVal &&
+            vOtherVal &&
+            currentOtherVal.toLowerCase().trim() === vOtherVal.toLowerCase().trim()
+          ) {
+            score += 10;
+          }
+        }
+        return score;
+      };
+
+      const bestVariant = [...candidates].sort((a, b) => scoreVariant(b) - scoreVariant(a))[0];
+      const bestIdx = product.variants.indexOf(bestVariant);
+      if (bestIdx !== -1) setSelectedVariantIndex(bestIdx);
       if (bestVariant.attributes) {
+        const snappedAttrs: Record<string, string> = {};
         Object.entries(bestVariant.attributes).forEach(([k, val]) => {
-          nextAttrs[k] = val;
-          nextAttrs[k.toLowerCase()] = val;
-          nextAttrs[normalizeAttributeName(k)] = val;
+          snappedAttrs[k] = val;
+          snappedAttrs[k.toLowerCase()] = val;
+          snappedAttrs[normalizeAttributeName(k)] = val;
         });
+        snappedAttrs[groupName] = optionValue;
+        snappedAttrs[groupName.toLowerCase()] = optionValue;
+        snappedAttrs[normGroup] = optionValue;
+        setSelectedAttributes(snappedAttrs);
+        return;
       }
-      setSelectedVariantIndex(matchingIdx);
     }
 
     setSelectedAttributes(nextAttrs);
   };
 
-  // Helper to check if an attribute option is available in stock in WooCommerce
-  const isOptionAvailable = (groupName: string, optionValue: string) => {
-    if (!product || !product.variants || product.variants.length === 0) return true;
+  // True if ANY available variation across the entire product supports this option
+  const hasAnyAvailableVariantForOption = (groupName: string, optionValue: string): boolean => {
+    if (!product || !product.variants || product.variants.length === 0) {
+      return product?.inStock !== false && product?.stockStatus !== "outofstock";
+    }
+    const targetLower = optionValue.toLowerCase().trim();
+    return product.variants.some((v) => {
+      if (!isVariantAvailable(v)) return false;
+      const vOpt = findVariantAttributeValue(v, groupName);
+      return !vOpt || vOpt.toLowerCase().trim() === targetLower;
+    });
+  };
 
-    const normGroup = normalizeAttributeName(groupName);
-    const isColour = isColourAttribute(groupName);
+  // True if this option is available together with ALL OTHER currently selected attribute groups
+  const isOptionAvailable = (groupName: string, optionValue: string): boolean => {
+    if (!product || !product.variants || product.variants.length === 0) {
+      return product?.inStock !== false && product?.stockStatus !== "outofstock";
+    }
+
+    const normGroupKey = normalizeAttrKeyForMatch(groupName);
+    const targetLower = optionValue.toLowerCase().trim();
 
     return product.variants.some((v) => {
-      if (!v.inStock || v.stockStatus === "outofstock") return false;
-      if (!v.attributes) return true;
+      if (!isVariantAvailable(v)) return false;
 
-      const vOption =
-        Object.entries(v.attributes).find(([k]) => {
-          const cleanK = normalizeAttributeName(k);
-          return cleanK.toLowerCase() === normGroup.toLowerCase() || (isColour && isColourAttribute(k));
-        })?.[1] || (isColour ? v.colorName : undefined);
-
-      if (vOption && vOption.toLowerCase() !== "standard" && vOption.toLowerCase() !== optionValue.toLowerCase()) {
+      const vOpt = findVariantAttributeValue(v, groupName);
+      if (vOpt && vOpt.toLowerCase().trim() !== targetLower) {
         return false;
       }
 
-      if (!isColour) {
-        const selectedColourVal = Object.entries(selectedAttributes).find(([k]) => isColourAttribute(k))?.[1];
-        if (selectedColourVal) {
-          const vColourVal = Object.entries(v.attributes).find(([k]) => isColourAttribute(k))?.[1] || v.colorName;
-          if (vColourVal && vColourVal.toLowerCase() !== "standard" && vColourVal.toLowerCase() !== selectedColourVal.toLowerCase()) {
-            return false;
-          }
+      for (const otherGroup of attributeGroups) {
+        if (normalizeAttrKeyForMatch(otherGroup.name) === normGroupKey) continue;
+        const otherSelected = findSelectedValueForGroup(otherGroup.name, selectedAttributes);
+        if (!otherSelected) continue;
+        const vOtherOpt = findVariantAttributeValue(v, otherGroup.name);
+        if (vOtherOpt && vOtherOpt.toLowerCase().trim() !== otherSelected.toLowerCase().trim()) {
+          return false;
         }
       }
 
@@ -478,13 +590,9 @@ export default function ProductDetailClient({
             {attributeGroups.length > 0 ? (
               <div className="space-y-4 pt-1 border-t border-[#e3beb8]/40">
                 {attributeGroups.map((group) => {
-                  const isColorGroup =
-                    group.name.toLowerCase().includes("color") ||
-                    group.name.toLowerCase().includes("finish") ||
-                    group.name.toLowerCase().includes("shade");
+                  const isColorGroup = isColourAttribute(group.name);
                   const activeVal =
-                    selectedAttributes[group.name] ||
-                    selectedAttributes[group.name.toLowerCase()] ||
+                    findSelectedValueForGroup(group.name, selectedAttributes) ||
                     group.options[0];
 
                   return (
@@ -500,11 +608,13 @@ export default function ProductDetailClient({
                           {group.options.map((opt) => {
                             const isSelected = activeVal.toLowerCase() === opt.toLowerCase();
                             const isAvailable = isOptionAvailable(group.name, opt);
+                            const isGloballyAvailable = hasAnyAvailableVariantForOption(group.name, opt);
                             const hexColor = getColorHex(opt);
 
                             return (
                               <button
                                 key={opt}
+                                disabled={!isGloballyAvailable}
                                 onClick={() => handleAttributeSelect(group.name, opt)}
                                 aria-label={`Select ${group.name} ${opt}`}
                                 title={`${opt} (${isAvailable ? "In Stock" : "Unavailable"})`}
@@ -536,10 +646,12 @@ export default function ProductDetailClient({
                           {group.options.map((opt) => {
                             const isSelected = activeVal.toLowerCase() === opt.toLowerCase();
                             const isAvailable = isOptionAvailable(group.name, opt);
+                            const isGloballyAvailable = hasAnyAvailableVariantForOption(group.name, opt);
 
                             return (
                               <button
                                 key={opt}
+                                disabled={!isGloballyAvailable}
                                 onClick={() => handleAttributeSelect(group.name, opt)}
                                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-xs ${
                                   isSelected
@@ -610,9 +722,7 @@ export default function ProductDetailClient({
 
             {/* Action Buttons */}
             {(() => {
-              const isVariantInStock = Boolean(
-                activeVariant && activeVariant.inStock && activeVariant.stockStatus !== "outofstock"
-              );
+              const isVariantInStock = isVariantAvailable(activeVariant);
 
               return (
                 <div className="space-y-3 pt-1">
@@ -630,8 +740,13 @@ export default function ProductDetailClient({
                         </button>
                         <span className="w-8 text-center text-xs font-extrabold text-[#261816]">{quantity}</span>
                         <button
-                          onClick={() => setQuantity((prev) => prev + 1)}
-                          className="w-7 h-7 rounded-lg border border-[#e3beb8] bg-white flex items-center justify-center text-[#5a403c] hover:text-[#8b0000] font-bold transition-all"
+                          onClick={() =>
+                            setQuantity((prev) =>
+                              maxStockQuantity !== null ? Math.min(maxStockQuantity, prev + 1) : prev + 1
+                            )
+                          }
+                          disabled={maxStockQuantity !== null && quantity >= maxStockQuantity}
+                          className="w-7 h-7 rounded-lg border border-[#e3beb8] bg-white flex items-center justify-center text-[#5a403c] hover:text-[#8b0000] disabled:opacity-40 disabled:cursor-not-allowed font-bold transition-all"
                           aria-label="Increase quantity"
                         >
                           <Plus className="w-3.5 h-3.5" />

@@ -15,6 +15,7 @@ import { getCustomerOfferUsage, getCustomerTotalOrderCount } from "@/lib/offer-u
 import { normalizeWordPressImageUrl } from "@/lib/utils";
 import { CartItem } from "@/types/cart";
 import { Product, ProductVariant } from "@/types/product";
+import { evaluateWooVariationAvailability, isVariantAvailable } from "@/lib/product-availability";
 
 export const dynamic = "force-dynamic";
 
@@ -152,51 +153,77 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
 
     let livePrice = wooProduct.price;
     let liveImage = wooProduct.featuredImage;
-    let liveStockStatus = wooProduct.stockStatus !== "outofstock" && wooProduct.inStock !== false;
+    let liveStockStatus =
+      wooProduct.purchasable !== false &&
+      wooProduct.inStock !== false &&
+      wooProduct.stockStatus !== "outofstock" &&
+      !(
+        wooProduct.manageStock === true &&
+        !wooProduct.backordersAllowed &&
+        wooProduct.stockStatus !== "onbackorder" &&
+        (typeof wooProduct.stockQuantity !== "number" || wooProduct.stockQuantity < qtyNum)
+      );
     let liveSku = wooProduct.sku || `SKU-${wooProduct.id}`;
     let liveVarName = "Standard Edition";
     let verifiedVarId: number | null = null;
+    let liveManageStock = Boolean(wooProduct.manageStock);
+    let liveStockQuantity: number | null = wooProduct.stockQuantity ?? null;
+    let liveBackordersAllowed = Boolean(wooProduct.backordersAllowed);
 
+    const isVariableItem = wooProduct.type === "variable" || wooProduct.hasVariations;
     const rawVarInput = rawItem.variationId || rawItem.selectedVariant?.wooVariationId || null;
     const safeVarId =
-      rawVarInput !== null && rawVarInput !== undefined
+      isVariableItem && rawVarInput !== null && rawVarInput !== undefined
         ? parseStrictNumericId(String(rawVarInput).replace(/^var-/, ""))
         : null;
 
-    if (safeVarId && (wooProduct.type === "variable" || wooProduct.hasVariations)) {
-      let matchingVar: any = null;
-      const cachedVar = (wooProduct.variants || []).find(
-        (v) =>
-          String(v.wooVariationId) === safeVarId ||
-          String(v.id) === `var-${safeVarId}`
-      );
-      if (cachedVar) {
-        livePrice = cachedVar.price;
-        liveImage = cachedVar.image || liveImage;
-        liveStockStatus = cachedVar.stockStatus !== "outofstock" && cachedVar.inStock !== false;
-        liveSku = cachedVar.sku || liveSku;
-        liveVarName = cachedVar.name || liveVarName;
-        verifiedVarId = Number(safeVarId);
+    if (isVariableItem) {
+      if (!safeVarId) {
+        liveStockStatus = false;
       } else {
-        try {
-          matchingVar = await getWooVariationById(safeProductId, safeVarId);
-        } catch {
-          const allVars = await getWooProductVariations(safeProductId).catch(() => []);
-          matchingVar = allVars.find((v) => String(v.id) === safeVarId) || null;
-        }
-        if (matchingVar) {
-          livePrice = parseFloat(matchingVar.price || matchingVar.regular_price || String(wooProduct.price));
-          liveImage = normalizeWordPressImageUrl(matchingVar.image?.src) || liveImage;
-          liveStockStatus = matchingVar.purchasable !== false && matchingVar.stock_status !== "outofstock";
-          liveSku = matchingVar.sku || liveSku;
-          verifiedVarId = Number(matchingVar.id);
+        const cachedVar = (wooProduct.variants || []).find(
+          (v) =>
+            String(v.wooVariationId) === safeVarId ||
+            String(v.id) === `var-${safeVarId}`
+        );
+        if (cachedVar) {
+          livePrice = cachedVar.price;
+          liveImage = cachedVar.image || liveImage;
+          liveStockStatus = isVariantAvailable(cachedVar, qtyNum);
+          liveSku = cachedVar.sku || liveSku;
+          liveVarName = cachedVar.name || liveVarName;
+          liveManageStock = Boolean(cachedVar.manageStock);
+          liveStockQuantity = cachedVar.stockQuantity ?? null;
+          liveBackordersAllowed = Boolean(cachedVar.backordersAllowed);
+          verifiedVarId = Number(safeVarId);
+        } else {
+          let matchingVar: any = null;
+          try {
+            matchingVar = await getWooVariationById(safeProductId, safeVarId);
+          } catch {
+            const allVars = await getWooProductVariations(safeProductId).catch(() => []);
+            matchingVar = allVars.find((v) => String(v.id) === safeVarId) || null;
+          }
+          if (matchingVar) {
+            const avail = evaluateWooVariationAvailability(matchingVar, undefined, qtyNum);
+            livePrice = parseFloat(matchingVar.price || matchingVar.regular_price || String(wooProduct.price));
+            liveImage = normalizeWordPressImageUrl(matchingVar.image?.src) || liveImage;
+            liveStockStatus = avail.available;
+            liveSku = matchingVar.sku || liveSku;
+            liveManageStock = avail.manageStock;
+            liveStockQuantity = avail.stockQuantity;
+            liveBackordersAllowed = avail.backordersAllowed;
+            verifiedVarId = Number(matchingVar.id);
+          } else {
+            liveStockStatus = false;
+          }
         }
       }
     }
 
     const selectedVariant: ProductVariant = {
       id: verifiedVarId ? `var-${verifiedVarId}` : `var-${safeProductId}-default`,
-      wooVariationId: verifiedVarId || Number(safeProductId),
+      wooVariationId: verifiedVarId ?? undefined,
       sku: liveSku,
       name: liveVarName,
       colorName: rawItem.selectedVariant?.colorName || "Standard",
@@ -207,6 +234,9 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
       image: liveImage,
       inStock: liveStockStatus,
       stockStatus: liveStockStatus ? "instock" : "outofstock",
+      manageStock: liveManageStock,
+      stockQuantity: liveStockQuantity,
+      backordersAllowed: liveBackordersAllowed,
     };
 
     const updatedProduct: Product = {

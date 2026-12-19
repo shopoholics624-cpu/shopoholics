@@ -350,7 +350,7 @@ export function ProductReviews({
       {loading ? (
         <div className="py-12 text-center text-[#8e706b] space-y-2">
           <Loader2 className="w-6 h-6 animate-spin text-[#8b0000] mx-auto" />
-          <p className="text-xs font-semibold">Loading verified reviews...</p>
+          <p className="text-xs font-semibold">Loading...</p>
         </div>
       ) : reviews.length === 0 ? (
         <div className="text-center py-10 bg-[#fff8f6] rounded-2xl border border-[#e3beb8]/40 space-y-2">

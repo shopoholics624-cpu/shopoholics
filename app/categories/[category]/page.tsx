@@ -96,7 +96,7 @@ export default function CategoryPage({
           {isLoading ? (
             <div className="py-16 flex flex-col items-center justify-center space-y-3">
               <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin" />
-              <p className="text-xs text-[#5a403c] font-medium">Fetching category devices...</p>
+              <p className="text-xs text-[#5a403c] font-medium">Loading...</p>
             </div>
           ) : categoryProducts.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-6">

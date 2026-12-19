@@ -2,6 +2,11 @@ import { Product, CategoryType, LifestyleType, ProductVariant, ProductStructured
 import { WooProduct, WooCategory, WooBrand, WooProductQueryParams, WooProductVariation } from "@/types/woocommerce";
 import { isColourAttribute, formatVariationAttributeLabel, formatAttributeValue, getColorHex } from "@/lib/attribute-utils";
 import { normalizeWordPressImageUrl } from "@/lib/utils";
+import {
+  evaluateWooSimpleAvailability,
+  isVariantAvailable,
+  transformRawWooVariationToVariant,
+} from "@/lib/product-availability";
 
 /**
  * Utility to decode common HTML entities returned by WooCommerce API (e.g. &amp; -> &)
@@ -208,53 +213,35 @@ export function transformWooProductToProduct(
   });
 
   // Build variants from raw WooCommerce variations if provided
+  const isVariableParent =
+    woo.type === "variable" ||
+    (Array.isArray(rawVariations) && rawVariations.length > 0) ||
+    (Array.isArray(woo.variations) && woo.variations.length > 0);
+  const simpleAvailability = evaluateWooSimpleAvailability(woo);
+
   let variants: ProductVariant[] = [];
 
-  if (rawVariations && rawVariations.length > 0) {
-    variants = rawVariations.map((v) => {
-      const vRegularPrice = parseFloat(v.regular_price || v.price || String(currentPrice));
-      const vCurrentPrice = parseFloat(v.price || String(currentPrice));
-
-      const attrDict: Record<string, string> = {};
-      (v.attributes || []).forEach((a) => {
-        if (a.name && a.option) {
-          const normName = normalizeAttributeName(a.name);
-          attrDict[normName] = a.option;
-          attrDict[a.name] = a.option;
-          attrDict[a.name.toLowerCase()] = a.option;
-        }
-      });
-
-      const attrNameString = v.attributes.map((a) => a.option).join(" / ") || "Standard Variation";
-      const colorAttr = v.attributes.find((a) => isColourAttribute(a.name));
-      const storageAttr = v.attributes.find((a) => {
-        const lower = a.name.toLowerCase();
-        return lower.includes("storage") || lower.includes("capacity") || lower.includes("ram") || lower.includes("memory") || (lower.includes("size") && /^\d+(GB|TB|MB)$/i.test(a.option));
-      });
-
-      const parsedColorName = colorAttr?.option || (colorAttr ? "Standard" : v.attributes.length === 1 && !storageAttr ? v.attributes[0].option : "Standard");
-      const parsedStorage = storageAttr?.option;
-
-      return {
-        id: `var-${v.id}`,
-        wooVariationId: v.id,
-        sku: v.sku || woo.sku || `SKU-${v.id}`,
-        name: attrNameString,
-        colorName: parsedColorName,
-        colorHex: getColorHex(parsedColorName),
-        storage: parsedStorage,
-        attributes: attrDict,
-        price: vCurrentPrice,
-        originalPrice: vRegularPrice > vCurrentPrice ? vRegularPrice : undefined,
-        image: normalizeWordPressImageUrl(v.image?.src) || featuredImage,
-        inStock: v.purchasable !== false && v.stock_status !== "outofstock",
-        stockStatus: v.stock_status || "instock",
-      };
-    });
+  if (Array.isArray(rawVariations)) {
+    variants = rawVariations.map((v) =>
+      transformRawWooVariationToVariant(v, {
+        parentPrice: currentPrice,
+        parentSku: woo.sku,
+        featuredImage,
+        parentWoo: woo,
+      })
+    );
   } else if (woo.attributes && woo.attributes.length > 0) {
-    // Generate variants from attributes
+    // Generate catalog summary variants from attributes (no wooVariationId yet)
     const firstAttr = woo.attributes[0];
     const normFirstName = normalizeAttributeName(firstAttr.name);
+    const catalogAvailable = isVariableParent
+      ? woo.status === "publish" && (!Array.isArray(woo.variations) || woo.variations.length > 0)
+      : simpleAvailability.available;
+    const catalogStockStatus = isVariableParent
+      ? catalogAvailable
+        ? "instock"
+        : "outofstock"
+      : simpleAvailability.stockStatus;
 
     variants = firstAttr.options.map((opt, idx) => ({
       id: `var-${woo.id}-${idx}`,
@@ -267,11 +254,16 @@ export function transformWooProductToProduct(
       price: currentPrice,
       originalPrice: regularPrice > currentPrice ? regularPrice : undefined,
       image: featuredImage,
-      inStock: woo.stock_status !== "outofstock" && woo.purchasable !== false,
-      stockStatus: woo.stock_status || "instock",
+      inStock: catalogAvailable,
+      stockStatus: catalogStockStatus,
+      status: woo.status || "publish",
+      purchasable: isVariableParent ? catalogAvailable : simpleAvailability.purchasable,
+      manageStock: isVariableParent ? false : simpleAvailability.manageStock,
+      stockQuantity: isVariableParent ? null : simpleAvailability.stockQuantity,
+      backordersAllowed: isVariableParent ? false : simpleAvailability.backordersAllowed,
     }));
-  } else {
-    // Single default variant
+  } else if (!isVariableParent) {
+    // Single default variant for simple products
     variants = [
       {
         id: `var-${woo.id}-default`,
@@ -282,8 +274,13 @@ export function transformWooProductToProduct(
         price: currentPrice,
         originalPrice: regularPrice > currentPrice ? regularPrice : undefined,
         image: featuredImage,
-        inStock: woo.stock_status !== "outofstock" && woo.purchasable !== false,
-        stockStatus: woo.stock_status || "instock",
+        inStock: simpleAvailability.available,
+        stockStatus: simpleAvailability.stockStatus,
+        status: simpleAvailability.status,
+        purchasable: simpleAvailability.purchasable,
+        manageStock: simpleAvailability.manageStock,
+        stockQuantity: simpleAvailability.stockQuantity,
+        backordersAllowed: simpleAvailability.backordersAllowed,
       },
     ];
   }
@@ -360,12 +357,33 @@ export function transformWooProductToProduct(
     countNum = ratingNum > 0 && rawCount === 0 ? 1 : rawCount;
   }
 
+  // Derive accurate product-level availability:
+  // For variable products with loaded variations, evaluate actual variations instead of relying on parent stock_status.
+  let productInStock: boolean;
+  let productStockStatus: "instock" | "outofstock" | "onbackorder";
+
+  if (isVariableParent) {
+    if (Array.isArray(rawVariations)) {
+      const hasInstock = variants.some((v) => isVariantAvailable(v) && v.stockStatus !== "onbackorder");
+      const hasBackorder = variants.some((v) => isVariantAvailable(v) && v.stockStatus === "onbackorder");
+      productInStock = hasInstock || hasBackorder;
+      productStockStatus = hasInstock ? "instock" : hasBackorder ? "onbackorder" : "outofstock";
+    } else {
+      const hasVariationsDeclared = !Array.isArray(woo.variations) || woo.variations.length > 0;
+      productInStock = woo.status === "publish" && hasVariationsDeclared;
+      productStockStatus = productInStock ? "instock" : "outofstock";
+    }
+  } else {
+    productInStock = simpleAvailability.available;
+    productStockStatus = simpleAvailability.stockStatus;
+  }
+
   return {
     id: String(woo.id),
     slug: woo.slug || `product-${woo.id}`,
     title: woo.name,
-    type: woo.type || (rawVariations && rawVariations.length > 0 ? "variable" : "simple"),
-    hasVariations: woo.type === "variable" || (rawVariations && rawVariations.length > 0),
+    type: woo.type || (isVariableParent ? "variable" : "simple"),
+    hasVariations: isVariableParent,
     tagline: stripHtml(woo.short_description) || woo.name,
     brand: brandName,
     category: mappedCategory,
@@ -397,8 +415,15 @@ export function transformWooProductToProduct(
     attributeGroups: attributeGroups.length > 0 ? attributeGroups : undefined,
     specs,
     structuredInfo,
-    inStock: woo.stock_status !== "outofstock" && woo.purchasable !== false,
-    stockStatus: woo.stock_status || "instock",
+    sku: woo.sku || undefined,
+    inStock: productInStock,
+    stockStatus: productStockStatus,
+    status: woo.status || "publish",
+    purchasable: isVariableParent ? productInStock : simpleAvailability.purchasable,
+    manageStock: isVariableParent ? false : simpleAvailability.manageStock,
+    stockQuantity: isVariableParent ? null : simpleAvailability.stockQuantity,
+    backordersAllowed: isVariableParent ? false : simpleAvailability.backordersAllowed,
+    variationCount: Array.isArray(woo.variations) ? woo.variations.length : rawVariations?.length,
   };
 }
 
@@ -519,7 +544,31 @@ export async function getWooProducts(params?: WooProductQueryParams): Promise<{
     }
 
     const reviewsMap = await getWooApprovedReviewsSummaryMap();
-    const normalizedProducts = finalRawProducts.map((p) => transformWooProductToProduct(p, undefined, reviewsMap));
+
+    // If a variable product's parent says outofstock or unpurchasable in WooCommerce,
+    // fetch its actual variations so we never falsely mark it unavailable when variations exist in stock.
+    const parentOutOfStockVariables = finalRawProducts.filter(
+      (p) =>
+        p.status === "publish" &&
+        p.type === "variable" &&
+        Array.isArray(p.variations) &&
+        p.variations.length > 0 &&
+        (p.stock_status === "outofstock" || p.purchasable === false)
+    );
+
+    const fetchedVariationsByProductId = new Map<number, WooProductVariation[]>();
+    if (parentOutOfStockVariables.length > 0) {
+      await Promise.all(
+        parentOutOfStockVariables.map(async (p) => {
+          const vars = await getWooProductVariations(p.id);
+          fetchedVariationsByProductId.set(p.id, vars);
+        })
+      );
+    }
+
+    const normalizedProducts = finalRawProducts.map((p) =>
+      transformWooProductToProduct(p, fetchedVariationsByProductId.get(p.id), reviewsMap)
+    );
 
     return {
       products: normalizedProducts,
@@ -738,10 +787,14 @@ export async function getWooProductBySlug(slug: string): Promise<Product | null>
     if (!rawWooList || rawWooList.length === 0) return null;
 
     const rawWooProduct = rawWooList[0];
+    if (rawWooProduct.status && rawWooProduct.status !== "publish") return null;
     const reviewsMap = await getWooApprovedReviewsSummaryMap();
 
     // If product is variable, fetch its variations
-    if (rawWooProduct.type === "variable" && rawWooProduct.id) {
+    if (
+      rawWooProduct.type === "variable" ||
+      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0)
+    ) {
       const rawVariations = await getWooProductVariations(rawWooProduct.id);
       return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap);
     }
@@ -774,8 +827,12 @@ export async function getWooProductById(id: string | number): Promise<Product | 
     if (!res.ok) return null;
 
     const rawWooProduct: WooProduct = await res.json();
+    if (!rawWooProduct || (rawWooProduct.status && rawWooProduct.status !== "publish")) return null;
     const reviewsMap = await getWooApprovedReviewsSummaryMap();
-    if (rawWooProduct.type === "variable") {
+    if (
+      rawWooProduct.type === "variable" ||
+      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0)
+    ) {
       const rawVariations = await getWooProductVariations(rawWooProduct.id);
       return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap);
     }

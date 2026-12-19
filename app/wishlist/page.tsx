@@ -16,24 +16,76 @@ import {
   Eye,
 } from "lucide-react";
 import { useState } from "react";
-import { Product } from "@/types/product";
+import { useRouter } from "next/navigation";
+import { Product, ProductVariant } from "@/types/product";
+import {
+  fetchProductVariationsCached,
+  hasRealVariationsLoaded,
+  isProductAvailable,
+  isVariableProduct,
+  isVariantAvailable,
+  transformRawWooVariationToVariant,
+} from "@/lib/product-availability";
 
 export default function WishlistPage() {
+  const router = useRouter();
   const { wishlistProducts, wishlistCount, removeFromWishlist, isLoading } = useWishlist();
   const { addToCartAsync } = useCart();
   const [addingId, setAddingId] = useState<string | null>(null);
   const [errorId, setErrorId] = useState<string | null>(null);
 
   const handleAddToCart = async (product: Product) => {
-    if (addingId) return;
+    if (addingId || !isProductAvailable(product)) return;
     setAddingId(product.id);
     setErrorId(null);
 
     try {
-      const isVariable = product.type === "variable" || (product.variants && product.variants.length > 1);
+      if (isVariableProduct(product)) {
+        let candidateVariants: ProductVariant[] = [];
+        if (hasRealVariationsLoaded(product)) {
+          candidateVariants = product.variants;
+        } else {
+          const rawVars = await fetchProductVariationsCached(product.id);
+          candidateVariants = rawVars.map((v) =>
+            transformRawWooVariationToVariant(v, {
+              parentPrice: product.price,
+              parentSku: product.sku,
+              featuredImage: product.featuredImage,
+            })
+          );
+        }
+
+        const validVariants = candidateVariants.filter((v) => isVariantAvailable(v));
+        if (validVariants.length === 0) {
+          setErrorId(product.id);
+          setTimeout(() => setErrorId(null), 3500);
+          return;
+        }
+
+        if (validVariants.length > 1) {
+          router.push(`/products/${product.slug}`);
+          return;
+        }
+
+        const singleVariant = validVariants[0];
+        const res = await addToCartAsync(
+          product,
+          singleVariant,
+          1,
+          singleVariant.attributes,
+          true
+        );
+
+        if (res && !res.success) {
+          setErrorId(product.id);
+          setTimeout(() => setErrorId(null), 3500);
+        }
+        return;
+      }
+
       const res = await addToCartAsync(
         product,
-        isVariable ? undefined : product.variants?.[0],
+        product.variants?.[0],
         1,
         undefined,
         true
@@ -74,15 +126,12 @@ export default function WishlistPage() {
         {isLoading ? (
           <div className="py-20 text-center space-y-3">
             <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin mx-auto" />
-            <p className="text-xs font-bold text-[#5a403c]">Loading your saved wishlist items...</p>
+            <p className="text-xs font-bold text-[#5a403c]">Loading...</p>
           </div>
         ) : wishlistProducts.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {wishlistProducts.map((product) => {
-              const isAnyVariantInStock =
-                product.variants && product.variants.length > 0
-                  ? product.variants.some((v) => v.inStock && v.stockStatus !== "outofstock")
-                  : true;
+              const isAnyVariantInStock = isProductAvailable(product);
 
               const isAdding = addingId === product.id;
               const hasError = errorId === product.id;

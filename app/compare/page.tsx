@@ -3,7 +3,15 @@
 import { useEffect, useState, useMemo } from "react";
 import { useCompare } from "@/hooks/use-compare";
 import { useCart } from "@/hooks/use-cart";
-import { Product } from "@/types/product";
+import { Product, ProductVariant } from "@/types/product";
+import {
+  fetchProductVariationsCached,
+  hasRealVariationsLoaded,
+  isProductAvailable,
+  isVariableProduct,
+  isVariantAvailable,
+  transformRawWooVariationToVariant,
+} from "@/lib/product-availability";
 import { formatPrice } from "@/lib/utils";
 import { RatingStars } from "@/components/common/rating-stars";
 import { DemoLink as Link } from "@/components/demo/demo-link";
@@ -40,13 +48,47 @@ export default function ComparePage() {
   }, [compareProducts, compareIds, isContextLoading]);
 
   const handleAddToCart = async (product: Product) => {
-    if (addingId) return;
+    if (addingId || !isProductAvailable(product)) return;
     setAddingId(product.id);
     try {
-      const isVariable = product.type === "variable" || (product.variants && product.variants.length > 1);
+      if (isVariableProduct(product)) {
+        let candidateVariants: ProductVariant[] = [];
+        if (hasRealVariationsLoaded(product)) {
+          candidateVariants = product.variants;
+        } else {
+          const rawVars = await fetchProductVariationsCached(product.id);
+          candidateVariants = rawVars.map((v) =>
+            transformRawWooVariationToVariant(v, {
+              parentPrice: product.price,
+              parentSku: product.sku,
+              featuredImage: product.featuredImage,
+            })
+          );
+        }
+
+        const validVariants = candidateVariants.filter((v) => isVariantAvailable(v));
+        if (validVariants.length === 0) {
+          return;
+        }
+        if (validVariants.length > 1) {
+          router.push(`/products/${product.slug}`);
+          return;
+        }
+
+        const singleVariant = validVariants[0];
+        await addToCartAsync(
+          product,
+          singleVariant,
+          1,
+          singleVariant.attributes,
+          true
+        );
+        return;
+      }
+
       await addToCartAsync(
         product,
-        isVariable ? undefined : product.variants?.[0],
+        product.variants?.[0],
         1,
         undefined,
         true
@@ -146,7 +188,7 @@ export default function ComparePage() {
       <div className="py-16 bg-white min-h-[60vh] flex flex-col items-center justify-center space-y-4">
         <Loader2 className="w-8 h-8 text-[#8b0000] animate-spin" />
         <p className="text-xs font-bold text-[#8e706b] uppercase tracking-wider">
-          Loading Product Specifications...
+          Loading...
         </p>
       </div>
     );
@@ -231,10 +273,7 @@ export default function ComparePage() {
                     </div>
 
                     {(() => {
-                      const isCompareInStock =
-                        product.variants && product.variants.length > 0
-                          ? product.variants.some((v) => v.inStock && v.stockStatus !== "outofstock")
-                          : true;
+                      const isCompareInStock = isProductAvailable(product);
 
                       return isCompareInStock ? (
                         <button

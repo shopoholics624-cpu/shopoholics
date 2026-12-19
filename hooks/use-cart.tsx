@@ -161,7 +161,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const seq = ++requestSeqRef.current;
       setIsSyncing(true);
 
-      const targetVariant = variant || (product.variants && product.variants.length > 0 ? product.variants[0] : undefined);
+      const targetVariant = variant;
       const selectedAttrs = {
         ...(targetVariant?.attributes || {}),
         ...(targetVariant?.storage ? { Storage: targetVariant.storage } : {}),
@@ -180,7 +180,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             selectedVariant: targetVariant,
             quantity,
             productId: product.id,
-            variationId: targetVariant?.wooVariationId || null,
+            variationId: targetVariant?.wooVariationId ?? null,
             selectedAttributes: selectedAttrs,
             isCardAdd,
           }),

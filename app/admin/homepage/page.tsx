@@ -696,7 +696,7 @@ function HomepageManagerContent() {
       <div className="py-24 bg-white rounded-2xl border border-[#e5e4de] flex flex-col items-center justify-center space-y-4">
         <Loader2 className="w-9 h-9 text-[#8b0000] animate-spin" />
         <p className="text-xs font-bold text-[#71706b] uppercase tracking-wider">
-          Loading Homepage Settings & WooCommerce Catalogs...
+          Loading...
         </p>
       </div>
     );
@@ -2901,7 +2901,7 @@ export default function AdminHomepageManagerPage() {
         <div className="py-24 bg-white rounded-2xl border border-[#e5e4de] flex flex-col items-center justify-center space-y-4">
           <Loader2 className="w-9 h-9 text-[#8b0000] animate-spin" />
           <p className="text-xs font-bold text-[#71706b] uppercase tracking-wider">
-            Loading Admin Workspace...
+            Loading...
           </p>
         </div>
       }
