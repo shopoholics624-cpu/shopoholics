@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 import {
+  fetchOfferCouponsAndCategories,
   getWooProductById,
   getWooProductVariations,
   getWooVariationById,
@@ -93,7 +94,10 @@ function getWooCommerceCredentials() {
  * Revalidates a customer's persisted cart directly server-side against live WooCommerce catalog data,
  * eliminating internal loopback HTTP fetch calls and never trusting client-side prices or IDs.
  */
-async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
+async function loadAuthoritativeCustomerCart(
+  customerId: number,
+  customerEmail?: string | null
+): Promise<{
   items: CartItem[];
   totals: {
     subtotal: number;
@@ -108,6 +112,7 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
   const storedItems = await readCartFromFile(`cust_${customerId}`);
   const verifiedItems: CartItem[] = [];
   let pendingGift: CartItem | null = null;
+  const productCache = new Map<string, Promise<Product | null>>();
 
   for (const rawItem of storedItems || []) {
     if (!rawItem || rawItem.isFreeGift) continue;
@@ -122,7 +127,12 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
       throw new Error("INVALID_CART_QUANTITY");
     }
 
-    const wooProduct = await getWooProductById(safeProductId);
+    let wooPromise = productCache.get(safeProductId);
+    if (!wooPromise) {
+      wooPromise = getWooProductById(safeProductId);
+      productCache.set(safeProductId, wooPromise);
+    }
+    const wooProduct = await wooPromise;
     if (!wooProduct) {
       verifiedItems.push({
         id: rawItem.id || `${safeProductId}-unavailable`,
@@ -169,6 +179,7 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
     let liveManageStock = Boolean(wooProduct.manageStock);
     let liveStockQuantity: number | null = wooProduct.stockQuantity ?? null;
     let liveBackordersAllowed = Boolean(wooProduct.backordersAllowed);
+    let liveOnSale = Boolean(wooProduct.onSale);
 
     const isVariableItem = wooProduct.type === "variable" || wooProduct.hasVariations;
     const rawVarInput = rawItem.variationId || rawItem.selectedVariant?.wooVariationId || null;
@@ -195,6 +206,7 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
           liveManageStock = Boolean(cachedVar.manageStock);
           liveStockQuantity = cachedVar.stockQuantity ?? null;
           liveBackordersAllowed = Boolean(cachedVar.backordersAllowed);
+          liveOnSale = typeof cachedVar.onSale === "boolean" ? cachedVar.onSale : liveOnSale;
           verifiedVarId = Number(safeVarId);
         } else {
           let matchingVar: any = null;
@@ -213,6 +225,7 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
             liveManageStock = avail.manageStock;
             liveStockQuantity = avail.stockQuantity;
             liveBackordersAllowed = avail.backordersAllowed;
+            liveOnSale = Boolean(matchingVar.on_sale);
             verifiedVarId = Number(matchingVar.id);
           } else {
             liveStockStatus = false;
@@ -234,6 +247,7 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
       image: liveImage,
       inStock: liveStockStatus,
       stockStatus: liveStockStatus ? "instock" : "outofstock",
+      onSale: liveOnSale,
       manageStock: liveManageStock,
       stockQuantity: liveStockQuantity,
       backordersAllowed: liveBackordersAllowed,
@@ -271,11 +285,12 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
     verifiedItems.push(pendingGift);
   }
 
-  const subtotal = verifiedItems.reduce((sum, item) => {
+  const subtotalCents = verifiedItems.reduce((sum, item) => {
     if (!item || item.isFreeGift || item.unavailable) return sum;
     const price = item.selectedVariant?.price ?? item.product?.price ?? 0;
-    return sum + price * item.quantity;
+    return sum + Math.round(price * 100) * item.quantity;
   }, 0);
+  const subtotal = Math.round(subtotalCents) / 100;
 
   const totalQuantity = verifiedItems.reduce(
     (sum, item) => (item && !item.isFreeGift && !item.unavailable ? sum + item.quantity : sum),
@@ -285,25 +300,40 @@ async function loadAuthoritativeCustomerCart(customerId: number): Promise<{
   let discountTotal = 0;
   let appliedOffer: any = null;
 
-  try {
-    const config = await getHomepageConfig();
-    const activeOffers = config.offers || [];
-    const [usage, orderCount] = await Promise.all([
-      getCustomerOfferUsage(customerId),
-      getCustomerTotalOrderCount(customerId),
-    ]);
-    const evaluation = evaluateCartDiscount(verifiedItems, activeOffers, {
+  const config = await getHomepageConfig();
+  const activeOffers = config.offers || [];
+  const [{ couponsByCode, couponErrorsByCode, categories }, usage, orderCount] = await Promise.all([
+    fetchOfferCouponsAndCategories(activeOffers, true),
+    getCustomerOfferUsage(customerId),
+    getCustomerTotalOrderCount(customerId),
+  ]);
+
+  const evaluation = evaluateCartDiscount(
+    verifiedItems,
+    activeOffers,
+    {
       customerId,
+      email: customerEmail || null,
       totalOrderCount: orderCount,
       usedOffers: usage,
-    });
-    discountTotal = evaluation.discountTotal;
-    appliedOffer = evaluation.appliedOffer;
-  } catch (err) {
-    console.warn("[Checkout loadAuthoritativeCustomerCart] Offer evaluation exception:", err);
+    },
+    undefined,
+    {
+      couponsByCode,
+      couponErrorsByCode,
+      categories,
+    }
+  );
+
+  if (evaluation.couponVerificationError) {
+    throw new Error("COUPON_VERIFICATION_UNAVAILABLE");
   }
 
-  const total = Math.max(0, subtotal - discountTotal);
+  discountTotal = evaluation.discountTotal;
+  appliedOffer = evaluation.appliedOffer;
+
+  const totalCents = Math.max(0, subtotalCents - Math.round(discountTotal * 100));
+  const total = Math.round(totalCents) / 100;
 
   return {
     items: verifiedItems,
@@ -366,12 +396,24 @@ export async function POST(request: NextRequest) {
     // 2. Load & verify cart directly via server-side WooCommerce helper (no internal loopback HTTP fetch)
     let cartData;
     try {
-      cartData = await loadAuthoritativeCustomerCart(authenticatedCustomerId);
+      cartData = await loadAuthoritativeCustomerCart(
+        authenticatedCustomerId,
+        shippingAddress.email || session.email
+      );
     } catch (cartErr: any) {
       if (cartErr?.message === "INVALID_CART_PRODUCT_ID" || cartErr?.message === "INVALID_CART_QUANTITY") {
         return NextResponse.json(
           { success: false, message: "Invalid item reference or quantity in your shopping bag." },
           { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+      if (cartErr?.message === "COUPON_VERIFICATION_UNAVAILABLE") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Unable to verify promotional coupon eligibility right now. Please try again.",
+          },
+          { status: 503, headers: NO_STORE_HEADERS }
         );
       }
       console.error("[Checkout API] Failed to load server-side cart:", cartErr);
@@ -479,21 +521,16 @@ export async function POST(request: NextRequest) {
     const shippingAddressObj = { ...billingAddress };
 
     const couponLines: any[] = [];
-    const feeLines: any[] = [];
 
-    if (cartData.totals?.appliedOffer?.code) {
+    // Only apply coupon_lines when the authoritative WooCommerce-validated offer/coupon passed all restrictions
+    if (cartData.totals?.appliedOffer?.code && cartData.totals.discountTotal > 0) {
       couponLines.push({ code: cartData.totals.appliedOffer.code });
-    } else if (cartData.totals?.discountTotal > 0) {
-      feeLines.push({
-        name: cartData.totals.appliedOffer?.title || "Special Offer Discount",
-        total: `-${cartData.totals.discountTotal}`,
-      });
     }
 
     const metaData: Array<{ key: string; value: string }> = [
       { key: "_shopoholics_customer_id", value: String(authenticatedCustomerId) },
     ];
-    if (cartData.totals?.appliedOffer?.id) {
+    if (cartData.totals?.appliedOffer?.id && cartData.totals.discountTotal > 0) {
       metaData.push({ key: "_applied_offer_id", value: String(cartData.totals.appliedOffer.id) });
     }
 
@@ -508,7 +545,6 @@ export async function POST(request: NextRequest) {
       line_items: lineItems,
       meta_data: metaData,
       ...(couponLines.length > 0 ? { coupon_lines: couponLines } : {}),
-      ...(feeLines.length > 0 ? { fee_lines: feeLines } : {}),
     };
 
     // 5. Create authoritative WooCommerce order — fail securely if creation fails
@@ -534,6 +570,23 @@ export async function POST(request: NextRequest) {
     if (!wooRes.ok) {
       const errBody = await wooRes.text().catch(() => "");
       console.error(`[Checkout API] WooCommerce order creation failed (${wooRes.status}):`, errBody);
+      let parsedErr: any = null;
+      try {
+        parsedErr = JSON.parse(errBody);
+      } catch {
+        parsedErr = null;
+      }
+      if (parsedErr?.code === "woocommerce_rest_invalid_coupon") {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "COUPON_INVALID",
+            message:
+              "The promotional coupon is not eligible for one or more items or conditions in your bag. Please refresh your cart and try again.",
+          },
+          { status: 409, headers: NO_STORE_HEADERS }
+        );
+      }
       return NextResponse.json(
         { success: false, message: "Unable to create order with store backend. Please try again." },
         { status: 502, headers: NO_STORE_HEADERS }
@@ -552,8 +605,50 @@ export async function POST(request: NextRequest) {
 
     const orderNumber = String(wooOrderResponse.number || safeOrderId);
     const wooOrderTotal = parseFloat(wooOrderResponse.total || "0");
-    const orderTotal =
-      Number.isFinite(wooOrderTotal) && wooOrderTotal > 0 ? wooOrderTotal : cartData.totals.total;
+    const wooDiscountTotal = parseFloat(wooOrderResponse.discount_total || "0");
+    const expectedTotal = Math.round(cartData.totals.total * 100) / 100;
+    const expectedDiscount = Math.round(cartData.totals.discountTotal * 100) / 100;
+
+    // 6. Strict Pricing Reconciliation: Never allow an order with mismatched totals to proceed to payment
+    const totalMismatch =
+      !Number.isFinite(wooOrderTotal) ||
+      wooOrderTotal <= 0 ||
+      Math.abs(wooOrderTotal - expectedTotal) > 0.05;
+    const discountMismatch =
+      !Number.isFinite(wooDiscountTotal) ||
+      Math.abs(wooDiscountTotal - expectedDiscount) > 0.05;
+
+    if (totalMismatch || discountMismatch) {
+      console.error("[Checkout API] Authoritative WooCommerce total mismatch; cancelling order:", {
+        orderId: safeOrderId,
+        expectedTotal,
+        wooOrderTotal,
+        expectedDiscount,
+        wooDiscountTotal,
+      });
+
+      // Void mismatched pending order so no inconsistent order remains
+      try {
+        await fetch(`${credentials.baseUrl}/wp-json/wc/v3/orders/${safeOrderId}?force=true`, {
+          method: "DELETE",
+          headers: { Authorization: credentials.authHeader },
+          cache: "no-store",
+        });
+      } catch (cancelErr) {
+        console.error(`[Checkout API] Failed to cleanup mismatched order ${safeOrderId}:`, cancelErr);
+      }
+
+      return NextResponse.json(
+        {
+          success: false,
+          code: "ORDER_TOTAL_MISMATCH",
+          message: "Unable to reconcile order total with store backend. Please refresh your cart and try again.",
+        },
+        { status: 409, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const orderTotal = Math.round(wooOrderTotal * 100) / 100;
     const orderStatus = wooOrderResponse.status || "pending";
 
     return NextResponse.json(

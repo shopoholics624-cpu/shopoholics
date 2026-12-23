@@ -7,7 +7,7 @@ import { useCompare } from "@/hooks/use-compare";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { useDemo } from "@/hooks/use-demo";
 import { formatPrice } from "@/lib/utils";
-import { normalizeAttributeName } from "@/lib/woocommerce";
+import { normalizeAttributeName, WooReview } from "@/lib/woocommerce";
 import { isColourAttribute } from "@/lib/attribute-utils";
 import {
   doesVariantMatchAttributes,
@@ -39,6 +39,7 @@ import {
 
 interface ProductDetailClientProps {
   initialProduct: Product | null;
+  initialReviews?: WooReview[];
   slug: string;
 }
 
@@ -58,6 +59,7 @@ function getColorHex(colorName: string): string {
 
 export default function ProductDetailClient({
   initialProduct,
+  initialReviews,
   slug,
 }: ProductDetailClientProps) {
   const [product, setProduct] = useState<Product | null>(initialProduct);
@@ -73,6 +75,20 @@ export default function ProductDetailClient({
     rating: initialProduct?.rating || 0,
     reviewCount: initialProduct?.reviewCount || 0,
   });
+
+  useEffect(() => {
+    if (!product) return;
+    setReviewSummary((prev) => {
+      if (prev.reviewCount > 0) return prev;
+      if ((product.rating || 0) > 0 || (product.reviewCount || 0) > 0) {
+        return {
+          rating: product.rating || 0,
+          reviewCount: product.reviewCount || 0,
+        };
+      }
+      return prev;
+    });
+  }, [product]);
 
   const handleReviewsUpdated = useCallback(({ rating, reviewCount }: { rating: number; reviewCount: number }) => {
     setReviewSummary((prev) => {
@@ -839,6 +855,7 @@ export default function ProductDetailClient({
         {/* WooCommerce Verified Product Reviews */}
         <ProductReviews
           productId={product.id}
+          initialReviews={initialReviews}
           rating={reviewSummary.rating}
           reviewCount={reviewSummary.reviewCount}
           onReviewsUpdated={handleReviewsUpdated}

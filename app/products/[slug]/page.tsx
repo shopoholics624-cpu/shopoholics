@@ -1,7 +1,12 @@
 export const revalidate = 60;
 
 import { Metadata } from "next";
-import { getWooProductBySlug, getWooProductById } from "@/lib/woocommerce";
+import {
+  getWooProductBySlug,
+  getWooProductById,
+  fetchWooProductReviewsWithStatus,
+  parseStrictNumericId,
+} from "@/lib/woocommerce";
 import { PRODUCTS } from "@/constants/products";
 import ProductDetailClient from "./client-page";
 
@@ -61,5 +66,23 @@ export default async function Page({
     ) ||
     null;
 
-  return <ProductDetailClient initialProduct={initialProduct} slug={targetSlug} />;
+  let initialReviews = undefined;
+  const numericProductId = parseStrictNumericId(initialProduct?.id);
+  if (numericProductId) {
+    const revResult = await fetchWooProductReviewsWithStatus(numericProductId).catch(() => ({
+      reviews: [],
+      ok: false,
+    }));
+    if (revResult.ok) {
+      initialReviews = revResult.reviews;
+    }
+  }
+
+  return (
+    <ProductDetailClient
+      initialProduct={initialProduct}
+      initialReviews={initialReviews}
+      slug={targetSlug}
+    />
+  );
 }

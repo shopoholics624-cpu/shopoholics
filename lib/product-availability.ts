@@ -203,6 +203,7 @@ export function transformRawWooVariationToVariant(
     stockStatus: availability.stockStatus,
     status: availability.status,
     purchasable: availability.purchasable,
+    onSale: Boolean(v.on_sale),
     manageStock: availability.manageStock,
     stockQuantity: availability.stockQuantity,
     backordersAllowed: availability.backordersAllowed,

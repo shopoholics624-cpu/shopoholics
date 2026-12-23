@@ -1,8 +1,11 @@
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
 
 import { NextRequest, NextResponse } from "next/server";
-import { getWooProductReviews, createWooProductReview } from "@/lib/woocommerce";
+import {
+  fetchWooProductReviewsWithStatus,
+  createWooProductReview,
+  parseStrictNumericId,
+} from "@/lib/woocommerce";
 import { getAuthenticatedCustomerSession } from "@/lib/auth";
 
 /**
@@ -14,24 +17,46 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const cleanId = String(id || "").replace(/\D/g, "");
+    const cleanId = parseStrictNumericId(id);
 
     if (!cleanId) {
       return NextResponse.json({ success: true, reviews: [] });
     }
 
-    const reviews = await getWooProductReviews(cleanId);
+    const forceFresh = request.nextUrl.searchParams.get("fresh") === "1";
+    const { reviews, ok } = await fetchWooProductReviewsWithStatus(cleanId, forceFresh);
+
+    if (!ok) {
+      return NextResponse.json(
+        { success: false, message: "Unable to load product reviews right now.", reviews: [] },
+        {
+          status: 503,
+          headers: {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          },
+        }
+      );
+    }
+
     return NextResponse.json(
       { success: true, reviews },
       {
-        headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120",
-        },
+        headers: forceFresh
+          ? { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" }
+          : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=120" },
       }
     );
   } catch (err) {
     console.error("[API /api/products/[id]/reviews GET Error]:", err);
-    return NextResponse.json({ success: true, reviews: [] });
+    return NextResponse.json(
+      { success: false, message: "Unable to load product reviews right now.", reviews: [] },
+      {
+        status: 503,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   }
 }
 

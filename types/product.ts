@@ -19,6 +19,7 @@ export interface ProductVariant {
   stockStatus?: "instock" | "outofstock" | "onbackorder";
   status?: "draft" | "pending" | "private" | "publish";
   purchasable?: boolean;
+  onSale?: boolean;
   manageStock?: boolean;
   stockQuantity?: number | null;
   backordersAllowed?: boolean;
@@ -197,6 +198,8 @@ export interface Product {
   stockStatus?: "instock" | "outofstock" | "onbackorder";
   status?: "draft" | "pending" | "private" | "publish";
   purchasable?: boolean;
+  onSale?: boolean;
+  brandIds?: number[];
   manageStock?: boolean;
   stockQuantity?: number | null;
   backordersAllowed?: boolean;

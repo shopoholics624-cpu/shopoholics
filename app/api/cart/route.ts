@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import crypto from "crypto";
 import { z } from "zod";
 import {
+  fetchOfferCouponsAndCategories,
   getWooProductById,
   getWooProductVariations,
   getWooVariationById,
@@ -119,6 +120,7 @@ function buildInvalidGuestCartResponse() {
 interface ResolvedCartContext {
   cartKey: string;
   customerId: number | null;
+  customerEmail: string | null;
   guestSessionId: string;
   isNewGuestSession: boolean;
   invalidGuestCookie: boolean;
@@ -136,6 +138,7 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
     return {
       cartKey: `cust_${custId}`,
       customerId: custId,
+      customerEmail: customerSession.email || null,
       guestSessionId: "",
       isNewGuestSession: false,
       invalidGuestCookie: false,
@@ -149,6 +152,7 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
       return {
         cartKey: "",
         customerId: null,
+        customerEmail: null,
         guestSessionId: "",
         isNewGuestSession: false,
         invalidGuestCookie: true,
@@ -158,6 +162,7 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
     return {
       cartKey: `guest_${existingGuestSession}`,
       customerId: null,
+      customerEmail: null,
       guestSessionId: existingGuestSession,
       isNewGuestSession: false,
       invalidGuestCookie: false,
@@ -168,6 +173,7 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
   return {
     cartKey: `guest_${guestSessionId}`,
     customerId: null,
+    customerEmail: null,
     guestSessionId,
     isNewGuestSession: true,
     invalidGuestCookie: false,
@@ -175,14 +181,20 @@ async function resolveCartContext(): Promise<ResolvedCartContext> {
 }
 
 /**
- * Normalizes cart totals according to pure WooCommerce values, active offers, and customer usage rules.
+ * Normalizes cart totals according to pure WooCommerce values, active offers,
+ * WooCommerce coupon restrictions, and customer usage rules.
  */
-async function calculateWooCartTotals(items: CartItem[], customerId?: number | null) {
-  const subtotal = (items || []).reduce((sum, item) => {
+async function calculateWooCartTotals(
+  items: CartItem[],
+  customerId?: number | null,
+  customerEmail?: string | null
+) {
+  const subtotalCents = (items || []).reduce((sum, item) => {
     if (!item || item.isFreeGift || item.unavailable) return sum;
     const price = item.selectedVariant?.price ?? item.product?.price ?? 0;
-    return sum + price * (item.quantity || 1);
+    return sum + Math.round(price * 100) * (item.quantity || 1);
   }, 0);
+  const subtotal = Math.round(subtotalCents) / 100;
 
   const totalQuantity = (items || []).reduce(
     (sum, item) => (item && !item.isFreeGift && !item.unavailable ? sum + (item.quantity || 1) : sum),
@@ -196,25 +208,29 @@ async function calculateWooCartTotals(items: CartItem[], customerId?: number | n
     const config = await getHomepageConfig();
     const activeOffers = config.offers || [];
 
-    let customerContext = {
-      customerId: customerId || null,
-      totalOrderCount: 0,
-      usedOffers: {} as Record<string, any>,
-    };
-
-    if (customerId && customerId > 0) {
-      const [usage, orderCount] = await Promise.all([
-        getCustomerOfferUsage(customerId),
-        getCustomerTotalOrderCount(customerId),
+    const [{ couponsByCode, couponErrorsByCode, categories }, usage, orderCount] =
+      await Promise.all([
+        fetchOfferCouponsAndCategories(activeOffers, false),
+        customerId && customerId > 0 ? getCustomerOfferUsage(customerId) : Promise.resolve({}),
+        customerId && customerId > 0 ? getCustomerTotalOrderCount(customerId) : Promise.resolve(0),
       ]);
-      customerContext = {
-        customerId,
+
+    const evaluation = evaluateCartDiscount(
+      items,
+      activeOffers,
+      {
+        customerId: customerId || null,
+        email: customerEmail || null,
         totalOrderCount: orderCount,
         usedOffers: usage,
-      };
-    }
-
-    const evaluation = evaluateCartDiscount(items, activeOffers, customerContext);
+      },
+      undefined,
+      {
+        couponsByCode,
+        couponErrorsByCode,
+        categories,
+      }
+    );
     discountTotal = evaluation.discountTotal;
     appliedOffer = evaluation.appliedOffer;
   } catch (err) {
@@ -223,7 +239,8 @@ async function calculateWooCartTotals(items: CartItem[], customerId?: number | n
 
   const taxTotal = 0;
   const shippingTotal = 0;
-  const total = Math.max(0, subtotal - discountTotal + taxTotal + shippingTotal);
+  const totalCents = Math.max(0, subtotalCents - Math.round(discountTotal * 100));
+  const total = Math.round(totalCents) / 100;
 
   return {
     subtotal,
@@ -408,6 +425,7 @@ async function normalizeCartItem(
   let liveBackordersAllowed = Boolean(wooProduct.backordersAllowed);
   let liveSku = wooProduct.sku || `SKU-${wooProduct.id}`;
   let liveVarName = "Standard Edition";
+  let liveOnSale = Boolean(wooProduct.onSale);
   let liveAttributes = rawItem.selectedAttributes || rawItem.selectedVariant?.attributes || {};
 
   if (resolvedNormalizedVarId && isVariableItem) {
@@ -425,6 +443,7 @@ async function normalizeCartItem(
       liveManageStock = Boolean(existingVar.manageStock);
       liveStockQuantity = existingVar.stockQuantity ?? null;
       liveBackordersAllowed = Boolean(existingVar.backordersAllowed);
+      liveOnSale = typeof existingVar.onSale === "boolean" ? existingVar.onSale : liveOnSale;
       if (existingVar.image) liveImage = normalizeWordPressImageUrl(existingVar.image);
       if (existingVar.sku) liveSku = existingVar.sku;
       liveVarName = existingVar.name || "Selected Variation";
@@ -446,6 +465,7 @@ async function normalizeCartItem(
           liveManageStock = avail.manageStock;
           liveStockQuantity = avail.stockQuantity;
           liveBackordersAllowed = avail.backordersAllowed;
+          liveOnSale = Boolean(rawVar.on_sale);
           if (rawVar.image?.src) liveImage = normalizeWordPressImageUrl(rawVar.image.src);
           if (rawVar.sku) liveSku = rawVar.sku;
           liveVarName = (rawVar.attributes || []).map((a: any) => a.option).join(" / ") || "Selected Variation";
@@ -475,6 +495,7 @@ async function normalizeCartItem(
     image: liveImage,
     inStock: liveStockStatus,
     stockStatus: liveStockStatus ? (liveStockStatusCode === "onbackorder" ? "onbackorder" : "instock") : "outofstock",
+    onSale: liveOnSale,
     manageStock: liveManageStock,
     stockQuantity: liveStockQuantity,
     backordersAllowed: liveBackordersAllowed,
@@ -522,7 +543,11 @@ export async function GET() {
       storedItems.map((rawItem: any) => normalizeCartItem(rawItem, productCache))
     );
 
-    const totals = await calculateWooCartTotals(revalidatedItems, context.customerId);
+    const totals = await calculateWooCartTotals(
+      revalidatedItems,
+      context.customerId,
+      context.customerEmail
+    );
 
     const response = NextResponse.json({
       success: true,
@@ -685,6 +710,7 @@ export async function POST(request: NextRequest) {
               stockStatus: avail.stockStatus,
               status: avail.status,
               purchasable: avail.purchasable,
+              onSale: Boolean(rawVar.on_sale),
               manageStock: avail.manageStock,
               stockQuantity: avail.stockQuantity,
               backordersAllowed: avail.backordersAllowed,
@@ -921,7 +947,11 @@ export async function POST(request: NextRequest) {
 
     await writeCartToFile(context.cartKey, normalizedItems);
 
-    const totals = await calculateWooCartTotals(normalizedItems, context.customerId);
+    const totals = await calculateWooCartTotals(
+      normalizedItems,
+      context.customerId,
+      context.customerEmail
+    );
 
     return NextResponse.json({
       success: true,
@@ -1016,7 +1046,11 @@ export async function PUT(request: NextRequest) {
     }
 
     await writeCartToFile(context.cartKey, normalizedItems);
-    const totals = await calculateWooCartTotals(normalizedItems, context.customerId);
+    const totals = await calculateWooCartTotals(
+      normalizedItems,
+      context.customerId,
+      context.customerEmail
+    );
 
     return NextResponse.json(
       {
@@ -1095,7 +1129,11 @@ export async function DELETE(request: NextRequest) {
     );
 
     await writeCartToFile(context.cartKey, normalizedItems);
-    const totals = await calculateWooCartTotals(normalizedItems, context.customerId);
+    const totals = await calculateWooCartTotals(
+      normalizedItems,
+      context.customerId,
+      context.customerEmail
+    );
 
     return NextResponse.json(
       {

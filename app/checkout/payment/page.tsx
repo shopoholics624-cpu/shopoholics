@@ -329,7 +329,7 @@ export default function PaymentPage() {
           </div>
           <div className="flex items-center justify-between py-1 border-b border-[#f3d2cc]/50">
             <span>Authoritative Amount:</span>
-            <strong className="text-[#8b0000] text-sm">{formatPrice(total)}</strong>
+            <strong className="text-[#8b0000] text-sm">{formatPrice(createdOrder?.total ?? total)}</strong>
           </div>
           <div className="flex items-center justify-between py-1">
             <span>Transaction Security:</span>
@@ -351,7 +351,7 @@ export default function PaymentPage() {
       <div className="pt-4 flex items-center justify-between border-t border-[#ffe9e6]">
         <div>
           <span className="text-xs text-[#5a403c] font-medium block">Total Payable:</span>
-          <span className="text-xl font-extrabold text-[#8b0000]">{formatPrice(total)}</span>
+          <span className="text-xl font-extrabold text-[#8b0000]">{formatPrice(createdOrder?.total ?? total)}</span>
         </div>
 
         <button

@@ -136,3 +136,30 @@ export interface WooProductQueryParams {
   slug?: string;
   status?: string;
 }
+
+export interface WooCoupon {
+  id: number;
+  code: string;
+  amount: string;
+  status: "publish" | "draft" | "pending" | "private" | "trash";
+  discount_type: "percent" | "fixed_cart" | "fixed_product" | string;
+  description?: string;
+  date_expires: string | null;
+  date_expires_gmt: string | null;
+  usage_count: number;
+  individual_use: boolean;
+  product_ids: number[];
+  excluded_product_ids: number[];
+  usage_limit: number | null;
+  usage_limit_per_user: number | null;
+  limit_usage_to_x_items: number | null;
+  free_shipping: boolean;
+  product_categories: number[];
+  excluded_product_categories: number[];
+  exclude_sale_items: boolean;
+  minimum_amount: string;
+  maximum_amount: string;
+  email_restrictions: string[];
+  used_by: Array<string | number>;
+  meta_data?: Array<{ id?: number; key: string; value: any }>;
+}

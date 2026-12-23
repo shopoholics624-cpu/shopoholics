@@ -4,10 +4,11 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { Star, CheckCircle, MessageSquare, Loader2, AlertCircle, Edit3, Send } from "lucide-react";
 import { RatingStars } from "@/components/common/rating-stars";
-import { WooReview, formatReviewerName } from "@/lib/woocommerce";
+import { WooReview, formatReviewerName, decodeHtmlEntities } from "@/lib/woocommerce";
 
 interface ProductReviewsProps {
   productId: string | number;
+  initialReviews?: WooReview[];
   rating?: number;
   reviewCount?: number;
   onReviewsUpdated?: (data: { rating: number; reviewCount: number }) => void;
@@ -15,7 +16,7 @@ interface ProductReviewsProps {
 
 function stripHtml(html: string): string {
   if (!html) return "";
-  return html.replace(/<[^>]*>/g, "").trim();
+  return decodeHtmlEntities(html.replace(/<[^>]*>/g, "")).trim();
 }
 
 function formatDate(dateStr: string): string {
@@ -35,6 +36,7 @@ function formatDate(dateStr: string): string {
 
 export function ProductReviews({
   productId,
+  initialReviews,
   rating = 0,
   reviewCount = 0,
   onReviewsUpdated,
@@ -42,8 +44,9 @@ export function ProductReviews({
   const router = useRouter();
   const pathname = usePathname();
 
-  const [reviews, setReviews] = useState<WooReview[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [reviews, setReviews] = useState<WooReview[]>(initialReviews ?? []);
+  const [loading, setLoading] = useState<boolean>(initialReviews === undefined);
+  const [loadError, setLoadError] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<{ displayName?: string; email?: string } | null>(null);
 
@@ -87,8 +90,27 @@ export function ProductReviews({
     };
   }, []);
 
-  // 2. Fetch public reviews from WooCommerce ONLY when cleanId changes
+  // Sync initialReviews if provided via SSR
   useEffect(() => {
+    if (initialReviews !== undefined) {
+      setReviews(initialReviews);
+      setLoading(false);
+      setLoadError(false);
+      if (initialReviews.length > 0) {
+        const count = initialReviews.length;
+        const avg =
+          initialReviews.reduce(
+            (acc: number, r: WooReview) => acc + (typeof r.rating === "number" ? r.rating : 5),
+            0
+          ) / count;
+        onReviewsUpdatedRef.current?.({ rating: avg, reviewCount: count });
+      }
+    }
+  }, [initialReviews]);
+
+  // 2. Fetch public reviews from WooCommerce only when initialReviews was not supplied by SSR
+  useEffect(() => {
+    if (initialReviews !== undefined) return;
     if (!cleanId) {
       setLoading(false);
       return;
@@ -97,6 +119,7 @@ export function ProductReviews({
     let isMounted = true;
     async function fetchReviews() {
       setLoading(true);
+      setLoadError(false);
       try {
         const res = await fetch(`/api/products/${cleanId}/reviews`);
         if (res.ok) {
@@ -109,10 +132,15 @@ export function ProductReviews({
                 ? data.reviews.reduce((acc: number, r: WooReview) => acc + (typeof r.rating === "number" ? r.rating : 5), 0) / count
                 : 0;
             onReviewsUpdatedRef.current?.({ rating: avg, reviewCount: count });
+          } else if (isMounted) {
+            setLoadError(true);
           }
+        } else if (isMounted) {
+          setLoadError(true);
         }
       } catch (err) {
         console.warn("[ProductReviews] Failed to load reviews:", err);
+        if (isMounted) setLoadError(true);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -122,7 +150,7 @@ export function ProductReviews({
     return () => {
       isMounted = false;
     };
-  }, [cleanId]);
+  }, [cleanId, initialReviews]);
 
   const handleOpenFormClick = () => {
     if (!isAuthenticated) {
@@ -179,13 +207,14 @@ export function ProductReviews({
         setUserComment("");
         setIsFormOpen(false);
 
-        // Refresh reviews from WooCommerce
+        // Refresh fresh reviews from WooCommerce after submission
         try {
-          const freshRes = await fetch(`/api/products/${cleanId}/reviews`);
+          const freshRes = await fetch(`/api/products/${cleanId}/reviews?fresh=1`);
           if (freshRes.ok) {
             const freshData = await freshRes.json();
             if (freshData.success && Array.isArray(freshData.reviews)) {
               setReviews(freshData.reviews);
+              setLoadError(false);
               const count = freshData.reviews.length;
               const avg =
                 count > 0
@@ -205,13 +234,13 @@ export function ProductReviews({
     }
   };
 
-  const totalReviews = reviews.length;
+  const totalReviews = reviews.length > 0 ? reviews.length : (reviewCount || 0);
   const calculatedAverage =
-    totalReviews > 0
-      ? reviews.reduce((sum, r) => sum + (typeof r.rating === "number" ? r.rating : 5), 0) / totalReviews
+    reviews.length > 0
+      ? reviews.reduce((sum, r) => sum + (typeof r.rating === "number" ? r.rating : 5), 0) / reviews.length
       : 0;
 
-  const displayRating = totalReviews > 0 ? calculatedAverage : (rating && rating > 0 ? rating : 0);
+  const displayRating = reviews.length > 0 ? calculatedAverage : (rating && rating > 0 ? rating : 0);
 
   return (
     <section className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-8 border border-[#e3beb8]/60 shadow-lux space-y-6">
@@ -351,6 +380,12 @@ export function ProductReviews({
         <div className="py-12 text-center text-[#8e706b] space-y-2">
           <Loader2 className="w-6 h-6 animate-spin text-[#8b0000] mx-auto" />
           <p className="text-xs font-semibold">Loading...</p>
+        </div>
+      ) : loadError && reviews.length === 0 ? (
+        <div className="text-center py-10 bg-[#fff8f6] rounded-2xl border border-[#e3beb8]/40 space-y-2">
+          <AlertCircle className="w-8 h-8 text-[#8b0000] mx-auto" />
+          <h4 className="font-bold text-sm text-[#261816]">Unable to load reviews right now.</h4>
+          <p className="text-xs text-[#5a403c]">Please refresh the page to try loading customer reviews again.</p>
         </div>
       ) : reviews.length === 0 ? (
         <div className="text-center py-10 bg-[#fff8f6] rounded-2xl border border-[#e3beb8]/40 space-y-2">

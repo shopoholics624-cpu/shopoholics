@@ -7,11 +7,14 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatPrice(price: number): string {
   if (isNaN(price) || price === null || price === undefined) return "₹0";
+  const roundedPaise = Math.round(price * 100);
+  const hasFraction = roundedPaise % 100 !== 0;
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(price);
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  }).format(roundedPaise / 100);
 }
 
 export function decodeHtmlEntities(str: string): string {

@@ -1,5 +1,6 @@
 import { Product, CategoryType, LifestyleType, ProductVariant, ProductStructuredInfo, ProductCategoryMeta } from "@/types/product";
-import { WooProduct, WooCategory, WooBrand, WooProductQueryParams, WooProductVariation } from "@/types/woocommerce";
+import { WooProduct, WooCategory, WooBrand, WooProductQueryParams, WooProductVariation, WooCoupon } from "@/types/woocommerce";
+import { HomepageOffer } from "@/types/homepage";
 import { isColourAttribute, formatVariationAttributeLabel, formatAttributeValue, getColorHex } from "@/lib/attribute-utils";
 import { normalizeWordPressImageUrl } from "@/lib/utils";
 import {
@@ -420,6 +421,8 @@ export function transformWooProductToProduct(
     stockStatus: productStockStatus,
     status: woo.status || "publish",
     purchasable: isVariableParent ? productInStock : simpleAvailability.purchasable,
+    onSale: Boolean(woo.on_sale),
+    brandIds: Array.isArray(woo.brands) ? woo.brands.map((b) => b.id) : undefined,
     manageStock: isVariableParent ? false : simpleAvailability.manageStock,
     stockQuantity: isVariableParent ? null : simpleAvailability.stockQuantity,
     backordersAllowed: isVariableParent ? false : simpleAvailability.backordersAllowed,
@@ -1172,39 +1175,63 @@ export async function getWooCustomerFirstNameMap(forceFresh = false): Promise<Ma
 const cachedProductReviews = new Map<string, { data: WooReview[]; expiresAt: number }>();
 
 /**
- * Fetches WooCommerce product reviews for a specific product (Server-side only).
+ * Fetches WooCommerce product reviews for a specific product along with upstream success status.
+ * Skips the slow `/customers` lookup unless any review lacks a clean non-email reviewer name.
  */
-export async function getWooProductReviews(productId: string | number, forceFresh = false): Promise<WooReview[]> {
+export async function fetchWooProductReviewsWithStatus(
+  productId: string | number,
+  forceFresh = false
+): Promise<{ reviews: WooReview[]; ok: boolean }> {
   const creds = getWooCommerceCredentials();
   const cleanId = parseStrictNumericId(productId);
-  if (!creds || !cleanId) return [];
+  if (!creds || !cleanId) return { reviews: [], ok: false };
 
   const now = Date.now();
   const cached = cachedProductReviews.get(cleanId);
   if (!forceFresh && cached && cached.expiresAt > now) {
-    return cached.data;
+    return { reviews: cached.data, ok: true };
   }
 
   try {
-    const [res, customerMap] = await Promise.all([
-      fetch(
-        `${creds.baseUrl}/wp-json/wc/v3/products/reviews?product=${cleanId}&status=approved&per_page=20`,
-        {
-          method: "GET",
-          headers: {
-            Authorization: creds.authHeader,
-            "Content-Type": "application/json",
-          },
-          next: { revalidate: 300 },
-          signal: AbortSignal.timeout(15000),
-        }
-      ),
-      getWooCustomerFirstNameMap(),
-    ]);
+    const res = await fetch(
+      `${creds.baseUrl}/wp-json/wc/v3/products/reviews?product=${cleanId}&status=approved&per_page=100`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: creds.authHeader,
+          "Content-Type": "application/json",
+        },
+        ...(forceFresh ? { cache: "no-store" as const } : { next: { revalidate: 60 } }),
+        signal: AbortSignal.timeout(12000),
+      }
+    );
 
-    if (!res.ok) return cached?.data || [];
+    if (!res.ok) {
+      return cached ? { reviews: cached.data, ok: true } : { reviews: [], ok: false };
+    }
     const rawReviews: any[] = await res.json();
-    if (!Array.isArray(rawReviews)) return cached?.data || [];
+    if (!Array.isArray(rawReviews)) {
+      return cached ? { reviews: cached.data, ok: true } : { reviews: [], ok: false };
+    }
+
+    const needsCustomerNameLookup = rawReviews.some((r: any) => {
+      const name = typeof r?.reviewer === "string" ? r.reviewer.trim() : "";
+      return !name || name.includes("@") || name.toLowerCase() === "verified customer";
+    });
+
+    let customerMap = new Map<string, string>();
+    if (needsCustomerNameLookup) {
+      try {
+        customerMap = await Promise.race([
+          getWooCustomerFirstNameMap(),
+          new Promise<Map<string, string>>((resolve) =>
+            setTimeout(() => resolve(new Map<string, string>()), 2500)
+          ),
+        ]);
+      } catch {
+        customerMap = new Map<string, string>();
+      }
+    }
 
     const reviews: WooReview[] = rawReviews.map((r: any) => {
       const rawEmail = (r.reviewer_email || r.reviewer || "").toLowerCase().trim();
@@ -1229,14 +1256,25 @@ export async function getWooProductReviews(productId: string | number, forceFres
 
     cachedProductReviews.set(cleanId, {
       data: reviews,
-      expiresAt: now + 5 * 60 * 1000, // 5 minutes TTL
+      expiresAt: now + 60 * 1000, // 60s TTL
     });
 
-    return reviews;
+    return { reviews, ok: true };
   } catch (error) {
     console.warn(`[WooCommerce Service] Failed to fetch reviews for product ${productId}:`, error);
-    return cached?.data || [];
+    return cached ? { reviews: cached.data, ok: true } : { reviews: [], ok: false };
   }
+}
+
+/**
+ * Fetches WooCommerce product reviews for a specific product (Server-side only).
+ */
+export async function getWooProductReviews(
+  productId: string | number,
+  forceFresh = false
+): Promise<WooReview[]> {
+  const result = await fetchWooProductReviewsWithStatus(productId, forceFresh);
+  return result.reviews;
 }
 
 let cachedReviewsMap: { data: Map<string, { rating: number; reviewCount: number }>; expiresAt: number } | null = null;
@@ -1378,5 +1416,105 @@ export async function createWooProductReview(
     console.error("[WooCommerce Service] Failed to create product review:", error);
     return { success: false, message: "Unable to connect to WooCommerce review service." };
   }
+}
+
+export interface FetchWooCouponResult {
+  found: boolean;
+  coupon: WooCoupon | null;
+  error?: boolean;
+}
+
+/**
+ * Fetches an authoritative WooCommerce coupon by code (Server-side only).
+ * Uses short-TTL Next.js caching on cart views and uncached live lookup during checkout.
+ */
+export async function getWooCouponByCode(
+  code: string,
+  forceFresh = false
+): Promise<FetchWooCouponResult> {
+  const cleanCode = typeof code === "string" ? code.trim() : "";
+  const creds = getWooCommerceCredentials();
+  if (!creds || !cleanCode) {
+    return { found: false, coupon: null, error: !creds };
+  }
+
+  try {
+    const res = await fetch(
+      `${creds.baseUrl}/wp-json/wc/v3/coupons?code=${encodeURIComponent(cleanCode)}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: creds.authHeader,
+          "Content-Type": "application/json",
+        },
+        ...(forceFresh ? { cache: "no-store" as const } : { next: { revalidate: 60 } }),
+      }
+    );
+
+    if (!res.ok) {
+      console.error(`[WooCommerce Service] Coupon lookup failed for ${cleanCode} (HTTP ${res.status})`);
+      return { found: false, coupon: null, error: true };
+    }
+
+    const list: WooCoupon[] = await res.json();
+    if (!Array.isArray(list) || list.length === 0) {
+      return { found: false, coupon: null, error: false };
+    }
+
+    const exact =
+      list.find((c) => c.code && c.code.trim().toUpperCase() === cleanCode.toUpperCase()) || list[0];
+
+    return { found: true, coupon: exact, error: false };
+  } catch (err) {
+    console.error(
+      `[WooCommerce Service] Coupon fetch exception for ${cleanCode}:`,
+      err instanceof Error ? err.message : err
+    );
+    return { found: false, coupon: null, error: true };
+  }
+}
+
+/**
+ * Resolves live WooCommerce coupon metadata and categories for active Firestore offers in parallel.
+ */
+export async function fetchOfferCouponsAndCategories(
+  offers: HomepageOffer[],
+  forceFresh = false
+): Promise<{
+  couponsByCode: Record<string, WooCoupon | null>;
+  couponErrorsByCode: Record<string, boolean>;
+  categories: WooCategory[];
+}> {
+  const activeCodes = Array.from(
+    new Set(
+      (offers || [])
+        .filter((o) => o && o.isEnabled && o.code && o.code.trim().length > 0)
+        .map((o) => o.code.trim().toUpperCase())
+    )
+  );
+
+  const [categories, ...couponResults] = await Promise.all([
+    getWooCategories(forceFresh),
+    ...activeCodes.map(async (code) => ({
+      code,
+      result: await getWooCouponByCode(code, forceFresh),
+    })),
+  ]);
+
+  const couponsByCode: Record<string, WooCoupon | null> = {};
+  const couponErrorsByCode: Record<string, boolean> = {};
+
+  for (const entry of couponResults) {
+    couponsByCode[entry.code] = entry.result.coupon;
+    if (entry.result.error) {
+      couponErrorsByCode[entry.code] = true;
+    }
+  }
+
+  return {
+    couponsByCode,
+    couponErrorsByCode,
+    categories,
+  };
 }
 
