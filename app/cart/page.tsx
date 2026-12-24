@@ -182,7 +182,12 @@ export default function CartPage() {
                                   {attr.label === "Colour" && (
                                     <span
                                       className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0 inline-block"
-                                      style={{ backgroundColor: getColorHex(attr.value) }}
+                                      style={{
+                                        backgroundColor: getColorHex(
+                                          attr.value,
+                                          item.product?.colorSwatches
+                                        ),
+                                      }}
                                     />
                                   )}
                                   {attr.value}

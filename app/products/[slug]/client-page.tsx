@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Product, ProductVariant } from "@/types/product";
+import { Product, ProductAttributeGroup, ProductVariant } from "@/types/product";
 import { useCart } from "@/hooks/use-cart";
 import { useCompare } from "@/hooks/use-compare";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { useDemo } from "@/hooks/use-demo";
 import { formatPrice } from "@/lib/utils";
 import { normalizeAttributeName, WooReview } from "@/lib/woocommerce";
-import { isColourAttribute } from "@/lib/attribute-utils";
+import { isColourAttribute, getColorHex } from "@/lib/attribute-utils";
 import {
   doesVariantMatchAttributes,
   findSelectedValueForGroup,
@@ -43,18 +43,28 @@ interface ProductDetailClientProps {
   slug: string;
 }
 
-function getColorHex(colorName: string): string {
-  const name = colorName.toLowerCase();
-  if (name.includes("black") || name.includes("dark") || name.includes("midnight") || name.includes("space gray") || name.includes("space black")) return "#1A1A1A";
-  if (name.includes("silver") || name.includes("starlight") || name.includes("white")) return "#F3F4F6";
-  if (name.includes("titanium") || name.includes("gray") || name.includes("grey") || name.includes("slate")) return "#6B7280";
-  if (name.includes("crimson") || name.includes("red") || name.includes("burgundy")) return "#8B0000";
-  if (name.includes("gold") || name.includes("amber")) return "#D4AF37";
-  if (name.includes("blue") || name.includes("navy") || name.includes("pacific") || name.includes("sierra")) return "#1E3A8A";
-  if (name.includes("green") || name.includes("alpine") || name.includes("emerald")) return "#065F46";
-  if (name.includes("orange") || name.includes("coral")) return "#EA580C";
-  if (name.includes("purple") || name.includes("violet") || name.includes("lavender")) return "#581C87";
-  return "#8B0000";
+function buildInitialSelection(targetProduct: Product | null): {
+  index: number;
+  attributes: Record<string, string>;
+} {
+  if (!targetProduct?.variants || targetProduct.variants.length === 0) {
+    return { index: 0, attributes: {} };
+  }
+  const initialIdx = targetProduct.variants.findIndex((v) => isVariantAvailable(v));
+  const resolvedIdx = initialIdx !== -1 ? initialIdx : 0;
+  const initialVariant = targetProduct.variants[resolvedIdx];
+  const attrs: Record<string, string> = { ...(initialVariant?.attributes || {}) };
+
+  (targetProduct.attributeGroups || []).forEach((g) => {
+    if (!findSelectedValueForGroup(g.name, attrs) && g.options.length > 0) {
+      const norm = normalizeAttributeName(g.name);
+      attrs[g.name] = g.options[0];
+      attrs[g.name.toLowerCase()] = g.options[0];
+      attrs[norm] = g.options[0];
+    }
+  });
+
+  return { index: resolvedIdx, attributes: attrs };
 }
 
 export default function ProductDetailClient({
@@ -63,11 +73,14 @@ export default function ProductDetailClient({
   slug,
 }: ProductDetailClientProps) {
   const [product, setProduct] = useState<Product | null>(initialProduct);
-  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+  const initialSelection = buildInitialSelection(initialProduct);
+  const [selectedVariantIndex, setSelectedVariantIndex] = useState(initialSelection.index);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [added, setAdded] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>({});
+  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>(
+    initialSelection.attributes
+  );
   const [quantity, setQuantity] = useState<number>(1);
 
   // Dynamic unified rating & review count for the current product
@@ -138,21 +151,19 @@ export default function ProductDetailClient({
     };
   }, [slug]);
 
-  // Initial attribute selections setup from first genuinely available variant
+  // Sync initial attribute selections when product loads client-side
   useEffect(() => {
     if (product?.variants && product.variants.length > 0) {
-      const initialIdx = product.variants.findIndex((v) => isVariantAvailable(v));
-      const resolvedIdx = initialIdx !== -1 ? initialIdx : 0;
-      setSelectedVariantIndex(resolvedIdx);
-      const initialVariant = product.variants[resolvedIdx];
-      if (initialVariant?.attributes) {
-        setSelectedAttributes(initialVariant.attributes);
+      const nextSel = buildInitialSelection(product);
+      setSelectedVariantIndex(nextSel.index);
+      if (Object.keys(nextSel.attributes).length > 0) {
+        setSelectedAttributes(nextSel.attributes);
       }
     }
-  }, [product?.variants]);
+  }, [product?.id]);
 
   // Attribute groups dynamically detected from WooCommerce
-  const attributeGroups = useMemo(() => {
+  const attributeGroups = useMemo<ProductAttributeGroup[]>(() => {
     if (!product) return [];
     if (product.attributeGroups && product.attributeGroups.length > 0) {
       return product.attributeGroups;
@@ -309,10 +320,10 @@ export default function ProductDetailClient({
       return;
     }
 
-    const attrsToSend =
-      activeVariant.attributes && Object.keys(activeVariant.attributes).length > 0
-        ? activeVariant.attributes
-        : selectedAttributes;
+    const attrsToSend = {
+      ...selectedAttributes,
+      ...(activeVariant.attributes || {}),
+    };
     const res = await addToCartAsync(product, activeVariant, quantity, attrsToSend, false);
     if (res.success) {
       setAdded(true);
@@ -625,7 +636,7 @@ export default function ProductDetailClient({
                             const isSelected = activeVal.toLowerCase() === opt.toLowerCase();
                             const isAvailable = isOptionAvailable(group.name, opt);
                             const isGloballyAvailable = hasAnyAvailableVariantForOption(group.name, opt);
-                            const hexColor = getColorHex(opt);
+                            const hexColor = getColorHex(opt, group.optionColors || product.colorSwatches);
 
                             return (
                               <button

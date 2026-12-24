@@ -165,24 +165,58 @@ export function getFormattedItemAttributes(
 }
 
 /**
- * Returns a CSS hex color code for visual swatches based on color name.
+ * Returns a CSS hex color code for visual swatches based on color name,
+ * prioritizing authoritative global WooCommerce swatch colors when available.
  */
-export function getColorHex(colorName: string): string {
+export function getColorHex(colorName: string, swatchMap?: Record<string, string>): string {
   if (!colorName) return "#8B0000";
-  const name = colorName.toLowerCase();
+  const trimmed = colorName.trim();
+  const lower = trimmed.toLowerCase();
+  const slug = lower.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-  if (name.includes("black") || name.includes("dark") || name.includes("midnight") || name.includes("space black"))
-    return "#1A1A1A";
-  if (name.includes("white") || name.includes("starlight") || name.includes("silver")) return "#E5E7EB";
-  if (name.includes("titanium") || name.includes("gray") || name.includes("grey") || name.includes("slate"))
-    return "#6B7280";
-  if (name.includes("crimson") || name.includes("red") || name.includes("burgundy")) return "#8B0000";
-  if (name.includes("gold") || name.includes("amber")) return "#D4AF37";
-  if (name.includes("blue") || name.includes("navy") || name.includes("pacific") || name.includes("sierra"))
-    return "#1E3A8A";
-  if (name.includes("green") || name.includes("alpine") || name.includes("emerald")) return "#065F46";
-  if (name.includes("orange") || name.includes("coral")) return "#EA580C";
-  if (name.includes("purple") || name.includes("violet") || name.includes("lavender")) return "#581C87";
+  if (swatchMap) {
+    const direct =
+      swatchMap[trimmed] ||
+      swatchMap[lower] ||
+      swatchMap[slug] ||
+      Object.entries(swatchMap).find(([k]) => k.toLowerCase() === lower)?.[1];
+    if (direct && /^#[0-9a-f]{3,8}$/i.test(direct.trim())) {
+      return direct.trim();
+    }
+  }
+
+  // Exact / multi-word Apple & flagship color matches first
+  if (lower.includes("black titanium") || lower.includes("space black") || lower.includes("space gray")) return "#27272A";
+  if (lower.includes("white titanium") || lower.includes("cloud white") || lower.includes("starlight")) return "#F3F4F6";
+  if (lower.includes("desert titanium")) return "#C2A68C";
+  if (lower.includes("natural titanium")) return "#B5B2AA";
+  if (lower.includes("cosmic orange")) return "#EA580C";
+  if (lower.includes("deep blue")) return "#1E3A8A";
+  if (lower.includes("sky blue") || lower.includes("mist blue") || lower.includes("marsmallow blue")) return "#93C5FD";
+  if (lower.includes("forest blue")) return "#1D4ED8";
+  if (lower.includes("light gold")) return "#F3E5AB";
+  if (lower.includes("sage green") || lower === "sage") return "#A7C4A0";
+  if (lower.includes("olive green")) return "#556B2F";
+  if (lower.includes("forest green") || lower.includes("alpine") || lower.includes("emerald")) return "#065F46";
+  if (lower.includes("hot pink")) return "#EC4899";
+
+  // Global & standard color fallbacks
+  if (lower === "black" || lower.includes("midnight") || lower.includes("dark")) return "#000000";
+  if (lower.includes("silver")) return "#C8C8C8";
+  if (lower.includes("white")) return "#F8FAFC";
+  if (lower.includes("titanium") || lower.includes("gray") || lower.includes("grey") || lower.includes("slate")) return "#6B7280";
+  if (lower.includes("burgundy")) return "#702C3A";
+  if (lower.includes("glacier")) return "#A9C4D2";
+  if (lower.includes("teal")) return "#B0D4D2";
+  if (lower.includes("ultramarine")) return "#9AADF6";
+  if (lower.includes("pink") || lower.includes("rose")) return "#F2ADDA";
+  if (lower.includes("yellow")) return "#FEF08A";
+  if (lower.includes("lavender") || lower.includes("purple") || lower.includes("violet")) return "#D8B4FE";
+  if (lower.includes("crimson") || lower.includes("red")) return "#8B0000";
+  if (lower.includes("gold") || lower.includes("amber")) return "#D4AF37";
+  if (lower.includes("blue") || lower.includes("navy") || lower.includes("pacific") || lower.includes("sierra")) return "#93C5FD";
+  if (lower.includes("green")) return "#86EFAC";
+  if (lower.includes("orange") || lower.includes("coral")) return "#EA580C";
 
   return "#8B0000";
 }

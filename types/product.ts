@@ -1,6 +1,7 @@
 export interface ProductAttributeGroup {
   name: string;
   options: string[];
+  optionColors?: Record<string, string>;
 }
 
 export interface ProductVariant {
@@ -182,6 +183,7 @@ export interface Product {
   features: string[];
   variants: ProductVariant[];
   attributeGroups?: ProductAttributeGroup[];
+  colorSwatches?: Record<string, string>;
   specs: ProductSpec[];
   structuredInfo?: ProductStructuredInfo;
   isFeatured?: boolean;

@@ -104,7 +104,8 @@ export function normalizeAttributeName(rawName: string): string {
 export function transformWooProductToProduct(
   woo: WooProduct,
   rawVariations?: WooProductVariation[],
-  reviewsSummaryMap?: Map<string, { rating: number; reviewCount: number }>
+  reviewsSummaryMap?: Map<string, { rating: number; reviewCount: number }>,
+  colorSwatchMap?: Record<string, string>
 ): Product {
   const regularPrice = parseFloat(woo.regular_price || woo.price || "0");
   const salePrice = parseFloat(woo.sale_price || "0");
@@ -175,10 +176,28 @@ export function transformWooProductToProduct(
     (attr) => attr.options && attr.options.length > 0 && Boolean(attr.variation) === true
   );
 
-  const attributeGroups = variationAttributes.map((attr) => ({
-    name: normalizeAttributeName(attr.name),
-    options: attr.options,
-  }));
+  const colorSwatches: Record<string, string> = {};
+  const attributeGroups = variationAttributes.map((attr) => {
+    if (isColourAttribute(attr.name)) {
+      const optionColors: Record<string, string> = {};
+      attr.options.forEach((opt) => {
+        const hex = getColorHex(opt, colorSwatchMap);
+        optionColors[opt] = hex;
+        optionColors[opt.toLowerCase()] = hex;
+        colorSwatches[opt] = hex;
+        colorSwatches[opt.toLowerCase()] = hex;
+      });
+      return {
+        name: normalizeAttributeName(attr.name),
+        options: attr.options,
+        optionColors,
+      };
+    }
+    return {
+      name: normalizeAttributeName(attr.name),
+      options: attr.options,
+    };
+  });
 
   // Track variation attribute names to prevent duplicates in Technical Specifications
   const variationAttrNames = new Set<string>();
@@ -228,6 +247,7 @@ export function transformWooProductToProduct(
         parentPrice: currentPrice,
         parentSku: woo.sku,
         featuredImage,
+        colorSwatchMap,
         parentWoo: woo,
       })
     );
@@ -249,7 +269,12 @@ export function transformWooProductToProduct(
       sku: woo.sku || `SKU-${woo.id}-${idx}`,
       name: opt,
       colorName: normFirstName === "Colour" ? opt : "Standard",
-      colorHex: idx % 2 === 0 ? "#8B0000" : "#261816",
+      colorHex:
+        normFirstName === "Colour"
+          ? getColorHex(opt, colorSwatchMap)
+          : idx % 2 === 0
+          ? "#8B0000"
+          : "#261816",
       storage: normFirstName === "Storage" ? opt : undefined,
       attributes: { [firstAttr.name]: opt, [firstAttr.name.toLowerCase()]: opt, [normFirstName]: opt },
       price: currentPrice,
@@ -414,6 +439,7 @@ export function transformWooProductToProduct(
     features: [],
     variants,
     attributeGroups: attributeGroups.length > 0 ? attributeGroups : undefined,
+    ...(Object.keys(colorSwatches).length > 0 ? { colorSwatches } : {}),
     specs,
     structuredInfo,
     sku: woo.sku || undefined,
@@ -546,7 +572,10 @@ export async function getWooProducts(params?: WooProductQueryParams): Promise<{
       finalRawProducts = scoreAndRankWooProducts(rawWooProducts, params.search);
     }
 
-    const reviewsMap = await getWooApprovedReviewsSummaryMap();
+    const [reviewsMap, colorSwatchMap] = await Promise.all([
+      getWooApprovedReviewsSummaryMap(),
+      getWooGlobalColorSwatchMap(),
+    ]);
 
     // If a variable product's parent says outofstock or unpurchasable in WooCommerce,
     // fetch its actual variations so we never falsely mark it unavailable when variations exist in stock.
@@ -570,7 +599,12 @@ export async function getWooProducts(params?: WooProductQueryParams): Promise<{
     }
 
     const normalizedProducts = finalRawProducts.map((p) =>
-      transformWooProductToProduct(p, fetchedVariationsByProductId.get(p.id), reviewsMap)
+      transformWooProductToProduct(
+        p,
+        fetchedVariationsByProductId.get(p.id),
+        reviewsMap,
+        colorSwatchMap
+      )
     );
 
     return {
@@ -791,18 +825,17 @@ export async function getWooProductBySlug(slug: string): Promise<Product | null>
 
     const rawWooProduct = rawWooList[0];
     if (rawWooProduct.status && rawWooProduct.status !== "publish") return null;
-    const reviewsMap = await getWooApprovedReviewsSummaryMap();
-
-    // If product is variable, fetch its variations
-    if (
+    const isVarProd =
       rawWooProduct.type === "variable" ||
-      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0)
-    ) {
-      const rawVariations = await getWooProductVariations(rawWooProduct.id);
-      return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap);
-    }
+      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0);
 
-    return transformWooProductToProduct(rawWooProduct, undefined, reviewsMap);
+    const [reviewsMap, colorSwatchMap, rawVariations] = await Promise.all([
+      getWooApprovedReviewsSummaryMap(),
+      getWooGlobalColorSwatchMap(),
+      isVarProd ? getWooProductVariations(rawWooProduct.id) : Promise.resolve(undefined),
+    ]);
+
+    return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap, colorSwatchMap);
   } catch (error) {
     console.error("[WooCommerce Service] Failed to fetch product by slug:", error instanceof Error ? error.message : error);
     return null;
@@ -831,19 +864,126 @@ export async function getWooProductById(id: string | number): Promise<Product | 
 
     const rawWooProduct: WooProduct = await res.json();
     if (!rawWooProduct || (rawWooProduct.status && rawWooProduct.status !== "publish")) return null;
-    const reviewsMap = await getWooApprovedReviewsSummaryMap();
-    if (
+    const isVarProd =
       rawWooProduct.type === "variable" ||
-      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0)
-    ) {
-      const rawVariations = await getWooProductVariations(rawWooProduct.id);
-      return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap);
-    }
+      (Array.isArray(rawWooProduct.variations) && rawWooProduct.variations.length > 0);
 
-    return transformWooProductToProduct(rawWooProduct, undefined, reviewsMap);
+    const [reviewsMap, colorSwatchMap, rawVariations] = await Promise.all([
+      getWooApprovedReviewsSummaryMap(),
+      getWooGlobalColorSwatchMap(),
+      isVarProd ? getWooProductVariations(rawWooProduct.id) : Promise.resolve(undefined),
+    ]);
+
+    return transformWooProductToProduct(rawWooProduct, rawVariations, reviewsMap, colorSwatchMap);
   } catch (error) {
     console.error("[WooCommerce Service] Failed to fetch product by ID:", error instanceof Error ? error.message : error);
     return null;
+  }
+}
+
+let cachedGlobalColorSwatches: { data: Record<string, string>; expiresAt: number } | null = null;
+
+function extractWooSwatchHex(term: any): string | null {
+  if (!term || typeof term !== "object") return null;
+
+  const wvsPrimary = term.woo_variation_swatches?.primary_color;
+  if (typeof wvsPrimary === "string" && /^#[0-9a-f]{3,8}$/i.test(wvsPrimary.trim())) {
+    return wvsPrimary.trim();
+  }
+
+  const ethemeVal = term.etheme_options?.["st-color-swatch"];
+  if (typeof ethemeVal === "string" && ethemeVal.trim()) {
+    const match = ethemeVal.match(/#[0-9a-f]{6}|#[0-9a-f]{3}/i);
+    if (match) return match[0];
+  } else if (Array.isArray(ethemeVal) && typeof ethemeVal[0] === "string") {
+    const match = ethemeVal[0].match(/#[0-9a-f]{6}|#[0-9a-f]{3}/i);
+    if (match) return match[0];
+  }
+
+  return null;
+}
+
+/**
+ * Fetches global WooCommerce color attribute terms and their configured swatch hex codes (Server-side cached).
+ */
+export async function getWooGlobalColorSwatchMap(forceFresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceFresh && cachedGlobalColorSwatches && cachedGlobalColorSwatches.expiresAt > now) {
+    return cachedGlobalColorSwatches.data;
+  }
+
+  const map: Record<string, string> = {};
+  const creds = getWooCommerceCredentials();
+  if (!creds) return cachedGlobalColorSwatches?.data || map;
+
+  try {
+    const attrsRes = await fetch(`${creds.baseUrl}/wp-json/wc/v3/products/attributes`, {
+      method: "GET",
+      headers: {
+        Authorization: creds.authHeader,
+        "Content-Type": "application/json",
+      },
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!attrsRes.ok) return cachedGlobalColorSwatches?.data || map;
+    const attrs: any[] = await attrsRes.json();
+    if (!Array.isArray(attrs)) return cachedGlobalColorSwatches?.data || map;
+
+    const colorAttrs = attrs.filter(
+      (a) =>
+        a &&
+        a.id &&
+        ((typeof a.type === "string" &&
+          (a.type.toLowerCase().includes("color") || a.type.toLowerCase().includes("swatch"))) ||
+          isColourAttribute(a.name || ""))
+    );
+
+    await Promise.all(
+      colorAttrs.map(async (attr) => {
+        try {
+          const termsRes = await fetch(
+            `${creds.baseUrl}/wp-json/wc/v3/products/attributes/${attr.id}/terms?per_page=100`,
+            {
+              method: "GET",
+              headers: {
+                Authorization: creds.authHeader,
+                "Content-Type": "application/json",
+              },
+              next: { revalidate: 300 },
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (!termsRes.ok) return;
+          const terms: any[] = await termsRes.json();
+          if (!Array.isArray(terms)) return;
+
+          for (const term of terms) {
+            const hex = extractWooSwatchHex(term);
+            if (!hex) continue;
+            if (typeof term.name === "string" && term.name.trim()) {
+              map[term.name.trim().toLowerCase()] = hex;
+            }
+            if (typeof term.slug === "string" && term.slug.trim()) {
+              map[term.slug.trim().toLowerCase()] = hex;
+            }
+          }
+        } catch {
+          // Ignore individual attribute fetch failure
+        }
+      })
+    );
+
+    cachedGlobalColorSwatches = {
+      data: map,
+      expiresAt: now + 5 * 60 * 1000,
+    };
+
+    return map;
+  } catch (err) {
+    console.warn("[WooCommerce Service] Failed to fetch global color swatches:", err);
+    return cachedGlobalColorSwatches?.data || map;
   }
 }
 

@@ -152,6 +152,7 @@ export function transformRawWooVariationToVariant(
     parentPrice: number;
     parentSku?: string;
     featuredImage: string;
+    colorSwatchMap?: Record<string, string>;
     parentWoo?: Pick<WooProduct, "status" | "manage_stock" | "stock_quantity" | "backorders" | "backorders_allowed">;
   }
 ): ProductVariant {
@@ -193,7 +194,7 @@ export function transformRawWooVariationToVariant(
     sku: v.sku || options.parentSku || `SKU-${v.id}`,
     name: attrNameString,
     colorName: parsedColorName,
-    colorHex: getColorHex(parsedColorName),
+    colorHex: getColorHex(parsedColorName, options.colorSwatchMap),
     storage: parsedStorage,
     attributes: attrDict,
     price: Number.isFinite(vCurrentPrice) ? vCurrentPrice : 0,
